@@ -13,20 +13,21 @@ const MAX_COMMAND: usize = 1024;
 const USAGE: &str = "spoolstep <run|debug|compile> SOURCE [--input N,N,...] [--steps N]\n\
 Use --help for debugger help and --version for the package version.";
 const HELP: &str = "\
-step [N]       Execute N instructions, default 1
-back [N]       Restore N previous states, default 1
-continue [N]   Resume until a breakpoint, halt, or instruction limit
-break LINE     Pause before executing a source line
-delete LINE    Remove a breakpoint
-breaks         Show the active breakpoints
-state          Inspect frames and local slots
-stack          Inspect operands, oldest first
-heap [ID]      List objects or inspect one object
-io             Show the input cursor, transcript, and result
-source [LINE]  Show one source line
-list           Disassemble the compiled program
-help           Show debugger commands
-quit           Leave the debugger";
+step [N]              Execute N instructions, default 1
+back [N]              Restore N previous states, default 1
+continue [N]          Resume until a breakpoint, halt, or instruction limit
+reverse-continue [N]  Rewind to the previous breakpoint visit, up to N instructions
+break LINE            Pause before executing a source line
+delete LINE           Remove a breakpoint
+breaks                Show the active breakpoints
+state                 Inspect frames and local slots
+stack                 Inspect operands, oldest first
+heap [ID]             List objects or inspect one object
+io                    Show the input cursor, transcript, and result
+source [LINE]         Show one source line
+list                  Disassemble the compiled program
+help                  Show debugger commands
+quit                  Leave the debugger";
 
 fn main() -> ExitCode {
     match entry() {
@@ -115,7 +116,7 @@ fn entry() -> Result<(), Box<dyn std::error::Error>> {
         program: &program,
         source: &source,
         breakpoints: BTreeSet::new(),
-        stopped_on: None,
+        resume_visit: false,
         budget,
     }
     .session(stdin.lock(), &mut out, stdin.is_terminal())?;
@@ -171,16 +172,8 @@ struct Debugger<'a> {
     program: &'a Program,
     source: &'a str,
     breakpoints: BTreeSet<usize>,
-    stopped_on: Option<Site>,
+    resume_visit: bool,
     budget: usize,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Site {
-    depth: usize,
-    function: usize,
-    instruction: usize,
-    line: usize,
 }
 
 impl Debugger<'_> {
@@ -247,7 +240,7 @@ impl Debugger<'_> {
                 let count = argument.map_or(Ok(fallback), |value| positive(value, limit));
                 match count {
                     Ok(count) if command == "back" => {
-                        self.stopped_on = None;
+                        self.resume_visit = false;
                         let mut actual = 0;
                         while actual < count && self.machine.reverse() {
                             actual += 1;
@@ -256,6 +249,13 @@ impl Debugger<'_> {
                         self.location(out)?;
                     }
                     Ok(count) => self.advance(count, command == "continue", out)?,
+                    Err(error) => writeln!(out, "{error}.")?,
+                }
+            }
+            "reverse-continue" => {
+                let history = self.machine.history_len();
+                match argument.map_or(Ok(history), |value| positive(value, usize::MAX)) {
+                    Ok(limit) => self.reverse_continue(limit, out)?,
                     Err(error) => writeln!(out, "{error}.")?,
                 }
             }
@@ -287,26 +287,13 @@ impl Debugger<'_> {
         check_breakpoints: bool,
         out: &mut impl Write,
     ) -> io::Result<()> {
-        let mut bypass = self.stopped_on.take();
+        let mut bypass = std::mem::take(&mut self.resume_visit) && check_breakpoints;
         for _ in 0..limit {
-            if let Some(site) = self.site() {
-                if check_breakpoints
-                    && bypass != Some(site)
-                    && self.breakpoints.contains(&site.line)
-                {
-                    self.stopped_on = Some(site);
-                    writeln!(out, "Breakpoint at line {}.", site.line)?;
-                    return self.location(out);
-                }
-                // Resume only within the current straight-line visit. A jump or
-                // a different frame can enter the same source line again.
-                bypass = (check_breakpoints && bypass == Some(site)).then_some(Site {
-                    instruction: site.instruction + 1,
-                    ..site
-                });
+            if check_breakpoints && !bypass && self.stop_at_breakpoint(out)? {
+                return Ok(());
             }
             match self.machine.step() {
-                Ok(Step::Advanced) => {}
+                Ok(Step::Advanced) => bypass = bypass && self.machine.continues_source_line(),
                 Ok(Step::Finished(_)) => return self.location(out),
                 Err(error) => {
                     writeln!(out, "Trap at {error}")?;
@@ -315,21 +302,48 @@ impl Debugger<'_> {
             }
         }
         if check_breakpoints {
-            self.stopped_on = bypass;
+            self.resume_visit = bypass;
             writeln!(out, "Instruction limit reached.")?;
         }
         self.location(out)
     }
 
-    fn site(&self) -> Option<Site> {
-        let frames = &self.machine.state().frames;
-        let frame = frames.last()?;
-        Some(Site {
-            depth: frames.len(),
-            function: frame.function,
-            instruction: frame.instruction,
-            line: self.machine.next_instruction()?.line,
-        })
+    fn reverse_continue(&mut self, limit: usize, out: &mut impl Write) -> io::Result<()> {
+        if self.breakpoints.is_empty() {
+            return writeln!(out, "No active breakpoints. Use 'break LINE' to add one.");
+        }
+        // Starting inside a visit puts its own entry in our search path.
+        let mut skip_current = self.machine.continues_source_line();
+        for _ in 0..limit.min(self.machine.history_len()) {
+            self.machine.reverse();
+            self.resume_visit = false;
+            if self.machine.continues_source_line() {
+                continue;
+            }
+            if !skip_current && self.stop_at_breakpoint(out)? {
+                return Ok(());
+            }
+            skip_current = false;
+        }
+        if self.machine.history_len() == 0 {
+            writeln!(out, "History exhausted.")?;
+        } else {
+            writeln!(out, "Reverse search limit reached.")?;
+        }
+        self.location(out)
+    }
+
+    fn stop_at_breakpoint(&mut self, out: &mut impl Write) -> io::Result<bool> {
+        let Some(instruction) = self.machine.next_instruction() else {
+            return Ok(false);
+        };
+        if !self.breakpoints.contains(&instruction.line) {
+            return Ok(false);
+        }
+        self.resume_visit = true;
+        writeln!(out, "Breakpoint at line {}.", instruction.line)?;
+        self.location(out)?;
+        Ok(true)
     }
 
     fn location(&self, out: &mut impl Write) -> io::Result<()> {
@@ -464,4 +478,63 @@ fn show_values(name: &str, values: &[Value], out: &mut impl Write) -> io::Result
         write!(out, "{value}")?;
     }
     writeln!(out, "]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn debugger<'a>(program: &'a Program, source: &'a str, history: usize) -> Debugger<'a> {
+        Debugger {
+            machine: Machine::new(program, vec![], history).unwrap(),
+            program,
+            source,
+            breakpoints: BTreeSet::from([1]),
+            resume_visit: false,
+            budget: DEFAULT_STEPS,
+        }
+    }
+
+    #[test]
+    fn same_line_calls_and_returns_restore_each_recursive_frame() {
+        let source = "fn f(n) { if n { return f(n - 1); } return 0; } fn main() { return f(2); }";
+        let program = compile(source).unwrap();
+        let mut debug = debugger(&program, source, 64);
+        let mut visits = Vec::new();
+        // main, f(2), f(1), f(0), taken branch, then three returns.
+        for depth in [1, 2, 3, 4, 4, 3, 2, 1] {
+            debug.command("continue", &mut io::sink()).unwrap();
+            assert_eq!(debug.machine.state().frames.len(), depth);
+            visits.push(debug.machine.state().clone());
+        }
+        debug.command("continue", &mut io::sink()).unwrap();
+        assert_eq!(debug.machine.state().result, Some(Value::Integer(0)));
+        for visit in visits.iter().rev() {
+            debug.command("reverse-continue", &mut io::sink()).unwrap();
+            assert_eq!(debug.machine.state(), visit);
+        }
+        debug.command("continue", &mut io::sink()).unwrap();
+        assert_eq!(debug.machine.state(), &visits[1]);
+    }
+
+    #[test]
+    fn oldest_retained_instruction_must_be_a_real_visit_entry() {
+        let source = include_str!("../tests/fixtures/one-line.spool");
+        let program = compile(source).unwrap();
+        // The final jump lands three instructions before halt.
+        for (history, expected) in [
+            (2, "History exhausted.\nStep 34 | main +12"),
+            (3, "Breakpoint at line 1.\nStep 33 | main +11"),
+        ] {
+            let mut debug = debugger(&program, source, history);
+            debug.command("step 50", &mut io::sink()).unwrap();
+            let halted = debug.machine.state().clone();
+            let mut output = Vec::new();
+            debug.command("reverse-continue", &mut output).unwrap();
+            assert!(String::from_utf8(output).unwrap().starts_with(expected));
+            assert_eq!(debug.machine.history_len(), 0);
+            debug.command("step 50", &mut io::sink()).unwrap();
+            assert_eq!(debug.machine.state(), &halted);
+        }
+    }
 }

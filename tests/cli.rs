@@ -3,6 +3,21 @@ use std::process::{Command, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_spoolstep");
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/intervals.spool");
+const ONE_LINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/one-line.spool");
+
+fn debug(args: &[&str], commands: &str) -> String {
+    let mut child = Command::new(BIN)
+        .arg("debug")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{commands}").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    String::from_utf8(result.stdout).unwrap()
+}
 
 #[test]
 fn the_cli_runs_original_source_and_displays_the_compiled_program() {
@@ -33,43 +48,99 @@ fn the_cli_runs_original_source_and_displays_the_compiled_program() {
 
 #[test]
 fn terminal_debugger_breaks_inspects_and_replays_the_program() {
-    let mut child = Command::new(BIN)
-        .args(["debug", EXAMPLE, "--input", "3,0,5,1,7,0,4"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    writeln!(input, "break 13\ncontinue\nstate\nsource\nheap @0\ndelete 13\ncontinue\nio\nback 500\nio\ncontinue\nio\nquit").unwrap();
-    drop(input);
-    let result = child.wait_with_output().unwrap();
-    assert!(result.status.success());
-    let text = String::from_utf8(result.stdout).unwrap();
+    let text = debug(
+        &[EXAMPLE, "--input", "3,0,5,1,7,0,4"],
+        "break 13\ncontinue\nstate\nsource\nheap @0\ndelete 13\ncontinue\nio\nheap @0\nstack\n\
+         break 11\nreverse-continue\nio\nheap @0\ncontinue\nio\nheap @0\nstack\n\
+         delete 11\nback 500\nio\ncontinue\nio\nheap @0\nstack\nquit",
+    );
     assert!(text.contains("Breakpoint at line 13."));
     assert!(text.contains("buckets = @0"));
     assert!(text.contains("emit(post(buckets, bucket, change))"));
     assert!(text.contains("Cells [0, 0]"));
     assert!(text.contains("Transcript []"));
-    assert_eq!(text.matches("Transcript [5, 7, 9]").count(), 2);
+    assert!(text.contains("Breakpoint at line 11.\nStep 69 | main +9 | line 11"));
+    assert!(text.contains("Consumed input: 5\nTranscript [5, 7]\nCells [5, 7]"));
+    let halted = "Step 111 | halted | result 9 | undo 111\n\
+                  Consumed input: 7\nTranscript [5, 7, 9]\nResult 9\nCells [9, 7]\nOperands []";
+    assert_eq!(text.matches(halted).count(), 3);
 }
 
 #[test]
 fn same_line_loop_stops_again_and_rewind_has_its_own_limit() {
-    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/one-line.spool");
-    let mut child = Command::new(BIN)
-        .args(["debug", fixture, "--steps", "40"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    writeln!(input, "break 1\ncontinue\ncontinue\nstate\nback 100\nquit").unwrap();
-    drop(input);
-    let result = child.wait_with_output().unwrap();
-    assert!(result.status.success());
-    let text = String::from_utf8(result.stdout).unwrap();
+    let text = debug(
+        &[ONE_LINE, "--steps", "40"],
+        "break 1\ncontinue\ncontinue\nstate\nback 100\nquit",
+    );
     assert_eq!(text.matches("Breakpoint at line 1.").count(), 2);
     assert!(text.contains("n = 1"));
     assert!(text.contains("of 100 instructions."));
     assert!(text.contains("Step 0 | main +0"));
+}
+
+#[test]
+fn reverse_continue_skips_the_current_visit_and_follows_taken_jumps() {
+    let text = debug(
+        &[ONE_LINE],
+        "continue\nbreak 1\nreverse-continue\nreverse-continue\nstep 2\n\
+         reverse-continue\nreverse-continue\nreverse-continue\ncontinue 1\ncontinue",
+    );
+    let stops: Vec<_> = text
+        .split("Breakpoint at line 1.\n")
+        .skip(1)
+        .map(|stop| stop.split(" |").next().unwrap())
+        .collect();
+    // The loop exit jumps forward, and the back edge re-enters at main +2.
+    assert_eq!(
+        stops,
+        [
+            "Step 33", "Step 29", "Step 20", "Step 11", "Step 0", "Step 11"
+        ]
+    );
+}
+
+#[test]
+fn reverse_continue_uses_the_nearest_currently_active_breakpoint() {
+    let text = debug(
+        &[EXAMPLE, "--input", "1,0,5"],
+        "continue\nbreak 11\nbreak 13\nreverse-continue\nreverse-continue\n\
+         continue\ndelete 13\nreverse-continue\nsource",
+    );
+    // The call and its return split line 13 into two distinct visits.
+    assert_eq!(
+        text.matches("Breakpoint at line 13.\nStep 28 | main +17")
+            .count(),
+        2
+    );
+    assert!(text.contains("Breakpoint at line 13.\nStep 13 | main +13"));
+    assert!(text.contains("Breakpoint at line 11.\nStep 9 | main +9"));
+    assert!(text.contains("let bucket = read();"));
+}
+
+#[test]
+fn reverse_continue_checks_limits_and_active_breakpoints_before_moving() {
+    let text = debug(
+        &[ONE_LINE, "--steps", "2"],
+        "step 2\nstep 2\nreverse-continue\nstate\nbreak 1\nreverse-continue 0\n\
+         reverse-continue 1\nreverse-continue\nstate",
+    );
+    assert!(text.contains("No active breakpoints. Use 'break LINE' to add one.\nStep 4 | main +4"));
+    assert!(text.contains("expected a positive integer within the limit."));
+    assert!(text.contains("Reverse search limit reached.\nStep 3 | main +3"));
+    assert!(text.contains("History exhausted.\nStep 0 | main +0"));
+    assert!(!text.contains("Breakpoint at line 1."));
+}
+
+#[test]
+fn reverse_continue_from_a_trap_replays_the_same_input_and_failure() {
+    let text = debug(
+        &[EXAMPLE, "--input", "2,0,5,1"],
+        "continue\nio\nbreak 11\nreverse-continue 2\nio\ncontinue\nio",
+    );
+    let trap = "Trap at line 12: recorded input exhausted\n\
+                Step 41 | main +11 | line 12 | Primitive(Read) | undo 41\n\
+                Consumed input: 4\nTranscript [5]";
+    assert_eq!(text.matches(trap).count(), 2);
+    assert!(text.contains("Breakpoint at line 11.\nStep 39 | main +9"));
+    assert!(text.contains("Consumed input: 3\nTranscript [5]"));
 }
