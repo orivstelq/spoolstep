@@ -85,6 +85,10 @@ struct Undo {
 }
 
 impl Undo {
+    fn same_frame_pc(&self) -> Option<usize> {
+        matches!(self.frame, FrameEdit::None).then_some(self.instruction)
+    }
+
     fn capture(state: &State, instruction: usize) -> Self {
         Self {
             instruction,
@@ -146,6 +150,8 @@ pub struct Machine<'a> {
     state: State,
     history: VecDeque<Undo>,
     history_limit: usize,
+    // Keep just the predecessor PC so eviction cannot invent a line entry.
+    pc_before_history: Option<usize>,
 }
 
 impl<'a> Machine<'a> {
@@ -177,6 +183,7 @@ impl<'a> Machine<'a> {
             },
             history: VecDeque::new(),
             history_limit,
+            pc_before_history: None,
         })
     }
 
@@ -185,6 +192,20 @@ impl<'a> Machine<'a> {
     }
     pub fn history_len(&self) -> usize {
         self.history.len()
+    }
+
+    /// With history enabled, does the next instruction follow the previous
+    /// one sequentially on the same source line and in the same frame?
+    pub fn continues_source_line(&self) -> bool {
+        let previous = match self.history.back() {
+            Some(undo) => undo.same_frame_pc(),
+            None => self.pc_before_history,
+        };
+        let (Some(pc), Some(frame)) = (previous, self.state.frames.last()) else {
+            return false;
+        };
+        let code = &self.program.functions[frame.function].code;
+        frame.instruction == pc + 1 && code[pc].line == code[frame.instruction].line
     }
 
     pub fn next_instruction(&self) -> Option<Instruction> {
@@ -226,7 +247,10 @@ impl<'a> Machine<'a> {
         }
         if self.history_limit > 0 {
             if self.history.len() == self.history_limit {
-                self.history.pop_front();
+                self.pc_before_history = self
+                    .history
+                    .pop_front()
+                    .and_then(|undo| undo.same_frame_pc());
             }
             self.history.push_back(delta);
         }

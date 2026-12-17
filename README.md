@@ -35,6 +35,30 @@ quit
 
 The breakpoint pauses at the first adjustment. The state and heap commands show the current frame, locals and cells. After the program halts, io shows the transcript and input cursor. Rewinding then resuming yields the same result and transcript.
 
+## Return to an earlier breakpoint
+
+`reverse-continue [N]` skips the current visit and rewinds to the start of the nearest earlier visit to any active breakpoint. You can set a breakpoint after the program has run. Use `continue` to run forward through that visit.
+
+Try this from the repository root to revisit the first of two adjustments.
+
+~~~sh
+cargo run --quiet --locked -- debug examples/intervals.spool --input 2,0,5,1,7 <<'EOF'
+break 11
+continue
+continue
+io
+reverse-continue
+io
+continue
+io
+quit
+EOF
+~~~
+
+The second stop on line 11 is at step 39 with transcript `[5]`. Reversing takes you back to step 9, before the first bucket read, with transcript `[]`. Continuing reaches step 39 again with transcript `[5]`.
+
+By default the search uses all retained history. A positive `N` limits how many instructions it can undo. If no visit is found, the debugger stays where the search stopped and reports the instruction limit or history exhaustion. With no breakpoints, it leaves the machine untouched.
+
 ## Language
 
 Programs start at a parameterless main function. Functions can call each other and recurse. Use lexical let declarations, assignment, while loops, if/else, and return. A function that reaches its end returns zero. Values are signed 64-bit integers or heap references. Arithmetic is checked. Zero is false and any other integer is true.
