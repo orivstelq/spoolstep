@@ -212,7 +212,11 @@ fn parser_source_and_slot_bounds() {
     assert!(compile(&text).unwrap_err().message.contains("64 KiB"));
     let deep = format!("fn main(){{{}{}}}", "if 1 {".repeat(48), "}".repeat(48));
     assert!(compile(&deep).unwrap_err().message.contains("block limit"));
-    let locals = (0..65).map(|i| format!("let x{i}=0;")).collect::<String>();
+    let mut locals = String::new();
+    for i in 0..65 {
+        use std::fmt::Write;
+        write!(locals, "let x{i}=0;").unwrap();
+    }
     assert!(
         compile(&format!("fn main(){{{locals}}}"))
             .unwrap_err()
