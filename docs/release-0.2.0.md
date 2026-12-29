@@ -4,7 +4,7 @@
 
 The starting checkout was clean on main at a784f3549450927bd7656dcd21999a51a8b3f73f (v0.1.0). No stashes or other worktrees were present. The tag contained the custom lexer, bounded parser, lexical compiler, recursive stack VM, checked arithmetic, heap, recorded I/O, undo and forward source visits. It passed nine tests and the intervals and triangular runs. A piped reverse-continue was rejected as unknown. The only other local branch, codex/reverse-continue at 9e011cd14b0a6d458528c1c5525c311257e4693a, added the reverse visit search and passed 15 tests. Neither revision offered historical seek, checkpoints or watchpoints.
 
-The feature/checkpoint-replay-v0.2.0 branch descends from that existing commit. Its Rust implementation and tests were finalized at 3ca640e. Later commits record measurements, documentation and CI preparation. The package remains dependency-free and uses the original compiler, interpreter and undo representation. The opt-in policy, limits, failure model and correctness checks are in the [design](design.md).
+The feature/checkpoint-replay-v0.2.0 branch descends from that existing commit. Commit 3ca640e supplied the implementation and tests for the measurements. During final qualification Rust 1.85.0 flagged two module constants referenced only by an anonymous compile-time assertion. Moving those calculations inside the assertion preserves the scratch limit and keeps warnings fatal. The package remains dependency-free and uses the original compiler, interpreter and undo representation. The opt-in policy, limits, failure model and correctness checks are in the [design](design.md).
 
 ## Local qualification
 
