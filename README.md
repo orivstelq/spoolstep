@@ -4,10 +4,26 @@ Spoolstep compiles a small language to stack bytecode and runs it in a reversibl
 
 ## Install and run
 
-Use stable Rust 1.85 or later. The runtime has no third-party dependencies.
+Download the archive for your platform and its matching `.sha256` file from the [v0.2.0 release](https://github.com/orivstelq/spoolstep/releases/tag/v0.2.0). Use `aarch64-apple-darwin` for Apple silicon or `x86_64-unknown-linux-gnu` for x86-64 Linux with glibc. The native archives include the examples. No distribution signing or notarization is claimed.
+
+From the download directory, set the target for your platform and verify the archive before extraction.
 
 ~~~sh
-git clone https://github.com/orivstelq/spoolstep.git
+target=aarch64-apple-darwin  # or x86_64-unknown-linux-gnu
+name=spoolstep-0.2.0-$target
+shasum -a 256 -c "$name.tar.gz.sha256" &&
+  tar -xzf "$name.tar.gz" &&
+  cd "$name" &&
+  shasum -a 256 -c SHA256SUMS &&
+  ./spoolstep --version
+~~~
+
+Run `./spoolstep run examples/triangular.spool --input 6` from the extracted directory. Use `./spoolstep` in place of `cargo run --quiet --locked --` in the examples below.
+
+To build from source, use Rust 1.85 or later. The runtime has no third-party dependencies.
+
+~~~sh
+git clone --branch v0.2.0 https://github.com/orivstelq/spoolstep.git
 cd spoolstep
 cargo install --locked --path .
 spoolstep run examples/intervals.spool --input 3,0,5,1,7,0,4

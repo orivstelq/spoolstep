@@ -1,4 +1,4 @@
-   Compiling spoolstep v0.2.0 (/Users/sidharthbajoji/kinetic/spoolstep)
+   Compiling spoolstep v0.2.0 (./spoolstep)
     Finished `release` profile [optimized] target(s) in 1.15s
 loop compile_ns=2050 forward_Mips=38.231 reverse_Mips=84.823
         0.13 real         0.06 user         0.00 sys

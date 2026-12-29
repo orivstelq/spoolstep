@@ -8,7 +8,7 @@ The feature/checkpoint-replay-v0.2.0 branch descends from that existing commit. 
 
 ## Local qualification
 
-Apple M2, macOS 27.3 (26C62), aarch64-apple-darwin. Cargo and rustc 1.100.1, edition 2024. The declared minimum is Rust 1.85. Rust 1.89.0 was also available locally and passed the release tests. Exact 1.85 was not exercised.
+Apple M2, macOS 27.3 (26C62), aarch64-apple-darwin. Cargo and rustc 1.100.1, edition 2024. The declared minimum is Rust 1.85. Rust 1.89.0 was also available locally and passed the release tests. Rust 1.85.0 was unavailable on the local Mac. The hosted matrix checks it separately.
 
 | Command | Result |
 |---|---|
@@ -41,8 +41,12 @@ Version was 0.2.0. Intervals emitted 5, 7 and 9 with result 9. Triangular emitte
 
 Binary SHA-256 for this local build was `f949d53eb72af13badcb6f10172504b5292ee246dfaefdfa4afd600c3d217880`. Rebuilds may differ. See the [benchmark report](../benchmarks/README.md) for inputs, commands, measurements and regressions.
 
-## Release boundaries
+## Hosted release checks
 
-This qualification covers the local Mac only. Linux, Windows, other architectures and hosted CI remain unverified. The existing macOS and Ubuntu workflow now includes release tests and documentation. Run hosted checks only with authorization and confirmed zero incremental cost. Review the measured recording overhead and verify the minimum Rust version before publication. The native build has no distribution signing or notarization qualification.
+The local measurements above describe the candidate. The [Verify workflow](https://github.com/orivstelq/spoolstep/actions/workflows/verify.yml) runs the qualification commands on macOS ARM64 and Ubuntu x86-64 with Rust 1.85.0 and stable. Each job builds and installs the CLI, verifies the architecture and version, checks SHA-256 digests and runs scripted sessions against an extracted archive. The official archives come from the stable jobs on the merged revision. See the [release](https://github.com/orivstelq/spoolstep/releases/tag/v0.2.0) for the final checksums. Each archive includes COMMIT and TOOLCHAIN to identify its build.
+
+The Linux build targets glibc on Ubuntu 24.04. Older distributions, Windows and other architectures are unverified. The native builds have no distribution signing or notarization qualification.
+
+## Local candidate storage
 
 Free space measured 61.54 GB initially and about 61.37 GB during final verification. Both readings were below the 80 GB warning threshold and above the 40 GB stop threshold. The local build directory accounts for most of the increase. No unrelated cleanup, service calls, paid sessions, remote writes, releases or deployments were needed. Additional external spend was $0.00 for this work. Account statements were not inspected.
