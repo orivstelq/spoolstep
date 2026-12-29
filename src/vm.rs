@@ -1,3 +1,6 @@
+mod replay;
+pub use replay::HistoryInfo;
+
 use std::collections::VecDeque;
 use std::fmt;
 
@@ -150,6 +153,7 @@ pub struct Machine<'a> {
     state: State,
     history: VecDeque<Undo>,
     history_limit: usize,
+    recording: Option<Box<replay::Recording>>,
     // Keep just the predecessor PC so eviction cannot invent a line entry.
     pc_before_history: Option<usize>,
 }
@@ -183,6 +187,7 @@ impl<'a> Machine<'a> {
             },
             history: VecDeque::new(),
             history_limit,
+            recording: None,
             pc_before_history: None,
         })
     }
@@ -253,7 +258,10 @@ impl<'a> Machine<'a> {
                     .and_then(|undo| undo.same_frame_pc());
             }
             self.history.push_back(delta);
+        } else {
+            self.pc_before_history = delta.same_frame_pc();
         }
+        self.record_progress();
         Ok(self.state.result.map_or(Step::Advanced, Step::Finished))
     }
 

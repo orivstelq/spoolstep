@@ -8,15 +8,20 @@ use std::process::ExitCode;
 
 const DEFAULT_STEPS: usize = 100_000;
 const DEFAULT_HISTORY: usize = 4096;
+const MAX_REPLAY: u64 = 32_768;
 const MAX_COMMAND: usize = 1024;
 
-const USAGE: &str = "spoolstep <run|debug|compile> SOURCE [--input N,N,...] [--steps N]\n\
+const USAGE: &str = "spoolstep <run|debug|compile> SOURCE [--input N,N,...] [--steps N] [--checkpoints]\n\
+Use --checkpoints with debug for bounded historical replay.\n\
 Use --help for debugger help and --version for the package version.";
 const HELP: &str = "\
 step [N]              Execute N instructions, default 1
 back [N]              Restore N previous states, default 1
 continue [N]          Resume until a breakpoint, halt, or instruction limit
 reverse-continue [N]  Rewind to the previous breakpoint visit, up to N instructions
+seek STEP             Move to an accessible absolute instruction position
+history               Show seek range and logical history bytes
+checkpoints           List retained checkpoint steps and sizes
 break LINE            Pause before executing a source line
 delete LINE           Remove a breakpoint
 breaks                Show the active breakpoints
@@ -61,10 +66,16 @@ fn entry() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut input = None;
     let mut steps = None;
-    for option in args[2..].chunks(2) {
-        let key = option[0].to_str().ok_or("option name must be UTF-8")?;
-        let value = option
-            .get(1)
+    let mut checkpoints = false;
+    let mut options = args[2..].iter();
+    while let Some(option) = options.next() {
+        let key = option.to_str().ok_or("option name must be UTF-8")?;
+        if command == "debug" && key == "--checkpoints" && !checkpoints {
+            checkpoints = true;
+            continue;
+        }
+        let value = options
+            .next()
             .and_then(|arg| arg.to_str())
             .ok_or("option requires a value")?;
         match (command, key) {
@@ -110,6 +121,9 @@ fn entry() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("program still running after {budget} instructions").into());
     }
 
+    if checkpoints {
+        vm.enable_checkpoints()?;
+    }
     let stdin = io::stdin();
     Debugger {
         machine: vm,
@@ -240,23 +254,57 @@ impl Debugger<'_> {
                 let count = argument.map_or(Ok(fallback), |value| positive(value, limit));
                 match count {
                     Ok(count) if command == "back" => {
-                        self.resume_visit = false;
-                        let mut actual = 0;
-                        while actual < count && self.machine.reverse() {
-                            actual += 1;
-                        }
-                        writeln!(out, "Reversed {actual} of {count} instructions.")?;
-                        self.location(out)?;
+                        self.rewind(count, false, out)?;
                     }
                     Ok(count) => self.advance(count, command == "continue", out)?,
                     Err(error) => writeln!(out, "{error}.")?,
                 }
             }
             "reverse-continue" => {
-                let history = self.machine.history_len();
+                let history =
+                    (self.machine.state().steps - self.machine.history_range().0) as usize;
                 match argument.map_or(Ok(history), |value| positive(value, usize::MAX)) {
-                    Ok(limit) => self.reverse_continue(limit, out)?,
+                    Ok(limit) => self.rewind(limit, true, out)?,
                     Err(error) => writeln!(out, "{error}.")?,
+                }
+            }
+            "seek" => {
+                let Some(target) = argument.and_then(|n| n.parse::<u64>().ok()) else {
+                    writeln!(out, "Expected a nonnegative absolute step.")?;
+                    return Ok(true);
+                };
+                let before = self.machine.state().steps;
+                match self.machine.seek(target) {
+                    Ok(replayed) => {
+                        if target != before {
+                            self.resume_visit = false;
+                        }
+                        writeln!(out, "Seek {target} | replayed {replayed}")?;
+                        self.location(out)?;
+                    }
+                    Err(error) => writeln!(out, "Seek failed: {error}")?,
+                }
+            }
+            "history" if argument.is_none() => {
+                let h = self.machine.history_info();
+                writeln!(
+                    out,
+                    "Step {} | range {}..={} | undo {} ({} bytes) | checkpoints {} ({} bytes)",
+                    self.machine.state().steps,
+                    h.oldest,
+                    h.newest,
+                    self.machine.history_len(),
+                    h.undo_bytes,
+                    h.checkpoints,
+                    h.checkpoint_bytes
+                )?;
+            }
+            "checkpoints" if argument.is_none() => {
+                if self.machine.checkpoints().next().is_none() {
+                    writeln!(out, "Checkpoints disabled. Start debug with --checkpoints.")?;
+                }
+                for (step, bytes) in self.machine.checkpoints() {
+                    writeln!(out, "Checkpoint {step} | {bytes} bytes")?;
                 }
             }
             "break" | "delete" => self.set_breakpoint(command, argument, out)?,
@@ -308,16 +356,28 @@ impl Debugger<'_> {
         self.location(out)
     }
 
-    fn reverse_continue(&mut self, limit: usize, out: &mut impl Write) -> io::Result<()> {
-        if self.breakpoints.is_empty() {
+    fn rewind(&mut self, limit: usize, search: bool, out: &mut impl Write) -> io::Result<()> {
+        if search && self.breakpoints.is_empty() {
             return writeln!(out, "No active breakpoints. Use 'break LINE' to add one.");
         }
-        // Starting inside a visit puts its own entry in our search path.
         let mut skip_current = self.machine.continues_source_line();
-        for _ in 0..limit.min(self.machine.history_len()) {
+        let mut actual = 0;
+        let mut allowance = MAX_REPLAY;
+        while actual < limit {
+            if self.machine.history_len() == 0 {
+                match self.machine.refill_history(allowance) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        allowance -= n;
+                        writeln!(out, "Replayed {n} instructions to refill undo.")?;
+                    }
+                    Err(error) => return writeln!(out, "Reverse stopped: {error}"),
+                }
+            }
             self.machine.reverse();
+            actual += 1;
             self.resume_visit = false;
-            if self.machine.continues_source_line() {
+            if !search || self.machine.continues_source_line() {
                 continue;
             }
             if !skip_current && self.stop_at_breakpoint(out)? {
@@ -325,7 +385,9 @@ impl Debugger<'_> {
             }
             skip_current = false;
         }
-        if self.machine.history_len() == 0 {
+        if !search {
+            writeln!(out, "Reversed {actual} of {limit} instructions.")?;
+        } else if self.machine.state().steps == self.machine.history_range().0 {
             writeln!(out, "History exhausted.")?;
         } else {
             writeln!(out, "Reverse search limit reached.")?;

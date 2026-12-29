@@ -144,3 +144,59 @@ fn reverse_continue_from_a_trap_replays_the_same_input_and_failure() {
     assert!(text.contains("Breakpoint at line 11.\nStep 39 | main +9"));
     assert!(text.contains("Consumed input: 3\nTranscript [5]"));
 }
+
+const REPLAY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/replay.spool");
+
+#[test]
+fn historical_navigation_is_silent_and_preserves_the_transcript() {
+    let text = debug(
+        &[REPLAY, "--checkpoints", "--input", "500"],
+        "step 3500\nstate\nheap @0\nio\ncontinue\nhistory\ncheckpoints\nseek 3500\nstate\nheap @0\nio\nseek 0\nio\nseek 14062\nio\nseek 14063\nseek -1\nhistory",
+    );
+    let sample = "Frame 0 main +19\n  0 cells = @0\n  1 n = 376\n  2 slot = 0\nCells [27218, 27156]\nConsumed input: 1\nTranscript [45050]";
+    assert_eq!(text.matches(sample).count(), 2);
+    assert!(text.contains("Step 14062 | range 0..=14062 | undo 4096"));
+    assert!(text.contains("Checkpoint 3072 |"));
+    assert!(text.contains("Seek 3500 | replayed 428"));
+    assert!(text.contains("Consumed input: 0\nTranscript []"));
+    assert_eq!(text.matches("Transcript [").count(), 4);
+    assert_eq!(text.matches("Result 125250").count(), 1);
+    assert!(!text.lines().any(|s| s.parse::<i64>().is_ok()));
+    assert!(text.contains("beyond newest accessible step 14062"));
+    assert!(text.contains("Expected a nonnegative absolute step."));
+    assert!(text.contains("Step 14062 | range 0..=14062 | undo 750"));
+}
+
+#[test]
+fn reverse_search_refills_and_failed_seek_preserves_breakpoint_bypass() {
+    let text = debug(
+        &[REPLAY, "--input", "500", "--checkpoints"],
+        "continue\nbreak 4\nreverse-continue\nseek 18446744073709551615\ncontinue 2\nhistory\nseek 1024\nback 1\nhistory",
+    );
+    assert!(text.contains("Replayed 1024 instructions to refill undo."));
+    assert_eq!(text.matches("Breakpoint at line 4.").count(), 1);
+    assert!(text.contains("Instruction limit reached.\nStep 5 |"));
+    assert!(text.contains("Step 1023 | range 0..=14062"));
+}
+
+#[test]
+fn command_budgets_and_disabled_recording_are_visible() {
+    let text = debug(
+        &[REPLAY, "--steps", "2", "--input", "500"],
+        "continue\nhistory\ncheckpoints\nseek 0\nseek 2",
+    );
+    assert!(text.contains("Instruction limit reached.\nStep 2 |"));
+    assert!(text.contains("range 0..=2 | undo 2"));
+    assert!(text.contains("Checkpoints disabled"));
+    assert!(text.contains("beyond newest accessible step 0"));
+    let run = Command::new(BIN)
+        .args(["run", REPLAY, "--steps", "2", "--input", "500"])
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8(run.stderr)
+            .unwrap()
+            .contains("still running after 2 instructions")
+    );
+}

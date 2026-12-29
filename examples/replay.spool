@@ -1,0 +1,14 @@
+// Use --input 500. Each hundredth update emits the running total.
+fn main() {
+  let cells = alloc(2);
+  let n = read();
+  while n > 0 {
+    let slot = n % 2;
+    store(cells, slot, load(cells, slot) + n);
+    n = n - 1;
+    if n % 100 == 0 {
+      emit(load(cells, 0) + load(cells, 1));
+    }
+  }
+  return load(cells, 0) + load(cells, 1);
+}
