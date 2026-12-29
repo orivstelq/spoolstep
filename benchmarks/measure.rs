@@ -27,6 +27,8 @@ fn main() {
     }
     let ns = start.elapsed().as_nanos() / 4096;
     let program = compile(source).unwrap();
+    #[cfg(capture)]
+    capture_cost(&program);
     let mut forward = Duration::ZERO;
     let mut reverse = Duration::ZERO;
     for _ in 0..REPS {
@@ -81,6 +83,32 @@ fn main() {
             seek.as_nanos() / N as u128,
             (1023 * N) as f64 / seek.as_secs_f64() / 1e6,
             restore.as_nanos() / N as u128
+        );
+    }
+}
+
+#[cfg(capture)]
+fn capture_cost(program: &spoolstep::Program) {
+    for enabled in [false, true] {
+        let mut vm = Machine::new(program, vec![1], REVERSE as usize).unwrap();
+        if enabled {
+            vm.enable_checkpoints().unwrap();
+        }
+        let mut elapsed = Duration::ZERO;
+        for i in 0..544 {
+            for _ in 0..1023 {
+                vm.step().unwrap();
+            }
+            let start = Instant::now();
+            vm.step().unwrap();
+            let duration = start.elapsed();
+            if i >= 32 {
+                elapsed += duration;
+            }
+        }
+        println!(
+            "checkpoints={enabled} boundary_ns={}",
+            elapsed.as_nanos() / 512
         );
     }
 }
