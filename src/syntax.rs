@@ -1,5 +1,6 @@
 use crate::{Error, MAX_SOURCE};
 
+pub(crate) const MAX_ARGUMENTS: usize = 16;
 const MAX_DEPTH: usize = 48;
 const MAX_EXPRESSION_TOKENS: usize = 192;
 
@@ -252,7 +253,7 @@ impl Parser {
         let mut parameters = Vec::new();
         if !self.symbol(")") {
             loop {
-                if parameters.len() == 16 {
+                if parameters.len() == MAX_ARGUMENTS {
                     return Err(self.error("function parameter limit exceeded"));
                 }
                 parameters.push(self.name()?);
@@ -355,7 +356,7 @@ impl Parser {
                     let mut arguments = Vec::new();
                     if !self.symbol(")") {
                         loop {
-                            if arguments.len() == 16 {
+                            if arguments.len() == MAX_ARGUMENTS {
                                 return Err(self.error("call argument limit exceeded"));
                             }
                             arguments.push(self.expression(0, depth + 1)?);

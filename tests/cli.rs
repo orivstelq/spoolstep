@@ -270,3 +270,17 @@ fn watch_targets_are_bounded_and_visit_bypass_survives_watch_stops() {
     assert_eq!(text.matches("Breakpoint at line 1.").count(), 2);
     assert!(text.contains("Watch limit reached (32).\nWatches 32 of 32"));
 }
+
+#[test]
+fn retrying_a_trap_does_not_create_a_second_source_visit() {
+    let text = debug(
+        &[EXAMPLE, "--input", "1,0", "--checkpoints"],
+        "break 12\ncontinue\ncontinue\nseek 12\ncontinue",
+    );
+    assert_eq!(text.matches("Breakpoint at line 12.").count(), 1);
+    assert_eq!(
+        text.matches("Trap at line 12: recorded input exhausted\nStep 11 |")
+            .count(),
+        2
+    );
+}

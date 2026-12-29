@@ -1,5 +1,7 @@
 //! A single deterministic timeline. Only the live machine owns the recording.
 use super::*;
+use crate::compiler::MAX_LOCALS;
+use crate::syntax::MAX_ARGUMENTS;
 
 const INTERVAL: u64 = 1024;
 const COUNT: usize = 32;
@@ -9,11 +11,12 @@ const SCRATCH: usize = 4 * 1024 * 1024;
 // These are compile-time checked products. The compiler emits balanced
 // expressions (one operand at Return) and at most 16 arguments per call.
 const MAX_SNAPSHOT: usize = size_of::<Checkpoint>()
-    + MAX_FRAMES * (size_of::<Frame>() + 64 * size_of::<Option<Value>>())
+    + MAX_FRAMES * (size_of::<Frame>() + MAX_LOCALS * size_of::<Option<Value>>())
     + MAX_OBJECTS * size_of::<Vec<Value>>()
     + (MAX_HEAP_CELLS + MAX_OPERANDS + MAX_OUTPUT) * size_of::<Value>();
-const MAX_DELTA: usize =
-    size_of::<Undo>() + 16 * size_of::<Value>() + 64 * size_of::<Option<Value>>();
+const MAX_DELTA: usize = size_of::<Undo>()
+    + MAX_ARGUMENTS * size_of::<Value>()
+    + MAX_LOCALS * size_of::<Option<Value>>();
 const _: () = {
     assert!(MAX_SNAPSHOT <= 1024 * 1024);
     // The oldest snapshot always covers even the largest possible undo ring.
@@ -112,12 +115,11 @@ impl Machine<'_> {
             if steps > recording.newest {
                 recording.newest = steps;
                 if steps % INTERVAL == 0 {
-                    recording.save(
-                        &self.state,
-                        self.history
-                            .back()
-                            .map_or(self.pc_before_history, Undo::same_frame_pc),
-                    );
+                    let previous = self
+                        .history
+                        .back()
+                        .map_or(self.pc_before_history, Undo::same_frame_pc);
+                    recording.save(&self.state, previous);
                 }
             }
         }

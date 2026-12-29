@@ -338,7 +338,11 @@ impl<'a> Machine<'a> {
 
     fn arguments(&self, count: usize) -> Result<&[Value], &'static str> {
         let values = &self.state.operands;
-        if values.len() - self.frame().base < count {
+        if values
+            .len()
+            .checked_sub(self.frame().base)
+            .is_none_or(|n| n < count)
+        {
             return Err("operand stack underflow");
         }
         Ok(&values[values.len() - count..])
@@ -470,12 +474,17 @@ impl<'a> Machine<'a> {
                     return Err("array length must be between 1 and 4096");
                 }
                 let object = self.state.heap.len();
-                if object == MAX_OBJECTS || self.state.heap_cells + size > MAX_HEAP_CELLS {
+                let cells = self
+                    .state
+                    .heap_cells
+                    .checked_add(size)
+                    .ok_or("heap limit reached")?;
+                if object == MAX_OBJECTS || cells > MAX_HEAP_CELLS {
                     return Err("heap limit reached");
                 }
                 self.replace_operands(delta, 1, Some(Value::Reference(object)))?;
                 self.state.heap.push(vec![Value::Integer(0); size]);
-                self.state.heap_cells += size;
+                self.state.heap_cells = cells;
                 delta.heap = HeapEdit::Allocated;
                 Ok(())
             }

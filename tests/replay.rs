@@ -220,3 +220,25 @@ fn parser_source_and_slot_bounds() {
             .contains("slot limit")
     );
 }
+
+#[test]
+fn repeated_same_line_calls_and_jumps_survive_exact_restores_and_refills() {
+    let p = compile("fn f(n){if n {return f(n-1);} return 0;} fn main(){while 1 {f(2);}}").unwrap();
+    let mut vm = Machine::new(&p, vec![], 4096).unwrap();
+    vm.enable_checkpoints().unwrap();
+    let mut trace = vec![];
+    for _ in 0..6150 {
+        trace.push((vm.state().clone(), vm.continues_source_line()));
+        vm.step().unwrap();
+    }
+    vm.seek(0).unwrap();
+    vm.seek(6144).unwrap();
+    for (state, visit) in trace[..6144].iter().rev() {
+        if vm.history_len() == 0 {
+            assert_eq!(vm.refill_history(1024), Ok(1024));
+        }
+        assert!(vm.reverse());
+        assert_eq!(vm.state(), state);
+        assert_eq!(vm.continues_source_line(), *visit);
+    }
+}

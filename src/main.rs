@@ -76,7 +76,10 @@ fn entry() -> Result<(), Box<dyn std::error::Error>> {
     let mut options = args[2..].iter();
     while let Some(option) = options.next() {
         let key = option.to_str().ok_or("option name must be UTF-8")?;
-        if command == "debug" && key == "--checkpoints" && !checkpoints {
+        if command == "debug" && key == "--checkpoints" {
+            if checkpoints {
+                return Err("repeated option '--checkpoints'".into());
+            }
             checkpoints = true;
             continue;
         }
@@ -367,6 +370,8 @@ impl Debugger<'_> {
                 }
                 Ok(Step::Finished(_)) => return self.location(out),
                 Err(error) => {
+                    // A trap leaves us in the same visit, even on a retry.
+                    self.resume_visit = bypass;
                     writeln!(out, "Trap at {error}")?;
                     return self.location(out);
                 }
