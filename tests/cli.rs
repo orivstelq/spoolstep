@@ -200,3 +200,73 @@ fn command_budgets_and_disabled_recording_are_visible() {
             .contains("still running after 2 instructions")
     );
 }
+
+#[test]
+fn watches_distinguish_recursive_shadowed_slots_and_real_cell_changes() {
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/watch.spool");
+    let text = debug(
+        &[fixture],
+        "watch f:2\nwatch f:3\nwatch @0:0\nwatch @0:1\nwatches\n\
+        continue\ncontinue\ncontinue\ncontinue\ncontinue\ncontinue\ncontinue\n\
+        reverse-continue\nreverse-continue\nreverse-continue\nunwatch f:3\nwatches",
+    );
+    let hits = text
+        .lines()
+        .filter(|s| s.starts_with("Watch ") || s.starts_with("Reverse watch "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        hits,
+        [
+            "Watch f:2 (x) | unset -> 2",
+            "Watch f:3 (x) | unset -> 12",
+            "Watch f:2 (x) | unset -> 1",
+            "Watch f:3 (x) | unset -> 11",
+            "Watch f:2 (x) | unset -> 0",
+            "Watch @0:0 | 0 -> 7",
+            "Reverse watch @0:0 | 7 -> 0",
+            "Reverse watch f:2 (x) | 0 -> unset",
+            "Reverse watch f:3 (x) | 11 -> unset",
+        ]
+    );
+    assert!(text.contains("Trap at line 16: array index is outside the object"));
+    assert!(text.contains("Removed watch f:3 (x).\nWatches 3 of 32"));
+}
+
+#[test]
+fn watches_follow_refills_but_do_not_fire_during_seek_or_after_eviction() {
+    let text = debug(
+        &[REPLAY, "--input", "500", "--checkpoints"],
+        "continue\nwatch main:0\nreverse-continue\ncontinue\nwatch @0:0\nseek 1024\nreverse-continue\ncontinue",
+    );
+    assert!(text.contains("Reverse watch main:0 (cells) | @0 -> unset\nStep 2 |"));
+    assert!(text.contains("Watch main:0 (cells) | unset -> @0\nStep 3 |"));
+    assert_eq!(text.matches("Watch @0:0 |").count(), 1);
+    assert!(text.contains("Reverse watch @0:0 | 8694 -> 8228\nStep 972 |"));
+    assert!(text.contains("Watch @0:0 | 8228 -> 8694\nStep 973 |"));
+    let evicted = debug(
+        &[REPLAY, "--input", "1500", "--checkpoints"],
+        "continue\nwatch main:0\nreverse-continue\nhistory",
+    );
+    assert!(evicted.contains("History exhausted."));
+    assert!(!evicted.contains("Reverse watch"));
+    assert!(!evicted.contains("range 0..="));
+}
+
+#[test]
+fn watch_targets_are_bounded_and_visit_bypass_survives_watch_stops() {
+    let mut commands = String::from(
+        "watch missing:0\nwatch main:9\nwatch @1024:0\nwatch @1:4096\nwatch main:0\nwatch main:0\nbreak 1\ncontinue\ncontinue\ncontinue\ncontinue\n",
+    );
+    for i in 0..32 {
+        commands.push_str(&format!("watch @0:{i}\n"));
+    }
+    commands.push_str("watches");
+    let text = debug(&[ONE_LINE], &commands);
+    assert_eq!(text.matches("Expected FUNCTION:SLOT").count(), 4);
+    assert!(text.contains("Already watching main:0"));
+    assert!(text.contains("Watch main:0 (n) | unset -> 0"));
+    assert!(text.contains("Watch main:0 (n) | 0 -> 1"));
+    assert!(text.contains("Breakpoint at line 1.\nStep 11 |"));
+    assert_eq!(text.matches("Breakpoint at line 1.").count(), 2);
+    assert!(text.contains("Watch limit reached (32).\nWatches 32 of 32"));
+}

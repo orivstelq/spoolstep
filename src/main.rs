@@ -1,4 +1,6 @@
-use spoolstep::{MAX_SOURCE, Machine, Program, Step, Value, compile};
+use spoolstep::{
+    Change, Location, MAX_ARRAY, MAX_OBJECTS, MAX_SOURCE, Machine, Program, Step, Value, compile,
+};
 use std::collections::BTreeSet;
 use std::env;
 use std::fs::File;
@@ -9,6 +11,7 @@ use std::process::ExitCode;
 const DEFAULT_STEPS: usize = 100_000;
 const DEFAULT_HISTORY: usize = 4096;
 const MAX_REPLAY: u64 = 32_768;
+const MAX_WATCHES: usize = 32;
 const MAX_COMMAND: usize = 1024;
 
 const USAGE: &str = "spoolstep <run|debug|compile> SOURCE [--input N,N,...] [--steps N] [--checkpoints]\n\
@@ -17,11 +20,14 @@ Use --help for debugger help and --version for the package version.";
 const HELP: &str = "\
 step [N]              Execute N instructions, default 1
 back [N]              Restore N previous states, default 1
-continue [N]          Resume until a breakpoint, halt, or instruction limit
-reverse-continue [N]  Rewind to the previous breakpoint visit, up to N instructions
+continue [N]          Resume until a breakpoint, watch, halt, or instruction limit
+reverse-continue [N]  Rewind to a previous breakpoint visit or watched change
 seek STEP             Move to an accessible absolute instruction position
 history               Show seek range and logical history bytes
 checkpoints           List retained checkpoint steps and sizes
+watch TARGET          Watch FUNCTION:SLOT or @OBJECT:OFFSET for changes
+unwatch TARGET        Remove a watch
+watches               Show watched locations
 break LINE            Pause before executing a source line
 delete LINE           Remove a breakpoint
 breaks                Show the active breakpoints
@@ -130,6 +136,7 @@ fn entry() -> Result<(), Box<dyn std::error::Error>> {
         program: &program,
         source: &source,
         breakpoints: BTreeSet::new(),
+        watches: BTreeSet::new(),
         resume_visit: false,
         budget,
     }
@@ -186,6 +193,7 @@ struct Debugger<'a> {
     program: &'a Program,
     source: &'a str,
     breakpoints: BTreeSet<usize>,
+    watches: BTreeSet<Location>,
     resume_visit: bool,
     budget: usize,
 }
@@ -307,6 +315,13 @@ impl Debugger<'_> {
                     writeln!(out, "Checkpoint {step} | {bytes} bytes")?;
                 }
             }
+            "watch" | "unwatch" => self.set_watch(command, argument, out)?,
+            "watches" if argument.is_none() => {
+                writeln!(out, "Watches {} of {MAX_WATCHES}", self.watches.len())?;
+                for &location in &self.watches {
+                    writeln!(out, "  {}", self.watch_name(location))?;
+                }
+            }
             "break" | "delete" => self.set_breakpoint(command, argument, out)?,
             "breaks" if argument.is_none() => writeln!(out, "Breakpoints {:?}", self.breakpoints)?,
             "state" if argument.is_none() => self.frames(out)?,
@@ -341,7 +356,15 @@ impl Debugger<'_> {
                 return Ok(());
             }
             match self.machine.step() {
-                Ok(Step::Advanced) => bypass = bypass && self.machine.continues_source_line(),
+                Ok(Step::Advanced) => {
+                    bypass = bypass && self.machine.continues_source_line();
+                    if check_breakpoints {
+                        if let Some(change) = self.watched_change() {
+                            self.resume_visit = bypass;
+                            return self.report_watch(change, false, out);
+                        }
+                    }
+                }
                 Ok(Step::Finished(_)) => return self.location(out),
                 Err(error) => {
                     writeln!(out, "Trap at {error}")?;
@@ -357,7 +380,7 @@ impl Debugger<'_> {
     }
 
     fn rewind(&mut self, limit: usize, search: bool, out: &mut impl Write) -> io::Result<()> {
-        if search && self.breakpoints.is_empty() {
+        if search && self.breakpoints.is_empty() && self.watches.is_empty() {
             return writeln!(out, "No active breakpoints. Use 'break LINE' to add one.");
         }
         let mut skip_current = self.machine.continues_source_line();
@@ -374,9 +397,13 @@ impl Debugger<'_> {
                     Err(error) => return writeln!(out, "Reverse stopped: {error}"),
                 }
             }
+            let change = if search { self.watched_change() } else { None };
             self.machine.reverse();
             actual += 1;
             self.resume_visit = false;
+            if let Some(change) = change {
+                return self.report_watch(change, true, out);
+            }
             if !search || self.machine.continues_source_line() {
                 continue;
             }
@@ -391,6 +418,90 @@ impl Debugger<'_> {
             writeln!(out, "History exhausted.")?;
         } else {
             writeln!(out, "Reverse search limit reached.")?;
+        }
+        self.location(out)
+    }
+
+    fn watch_location(&self, target: &str) -> Option<Location> {
+        let (name, index) = target.split_once(':')?;
+        let index = index.parse::<usize>().ok()?;
+        if let Some(id) = name.strip_prefix('@') {
+            let object = id.parse::<usize>().ok()?;
+            return (object < MAX_OBJECTS && index < MAX_ARRAY).then_some(Location::Cell {
+                object,
+                offset: index,
+            });
+        }
+        let function = self
+            .program
+            .functions()
+            .iter()
+            .position(|f| f.name == name)?;
+        self.program.functions()[function].locals.get(index)?;
+        Some(Location::Local {
+            function,
+            slot: index,
+        })
+    }
+
+    fn watch_name(&self, location: Location) -> String {
+        match location {
+            Location::Local { function, slot } => {
+                let f = &self.program.functions()[function];
+                format!("{}:{slot} ({})", f.name, f.locals[slot])
+            }
+            Location::Cell { object, offset } => format!("@{object}:{offset}"),
+        }
+    }
+
+    fn set_watch(
+        &mut self,
+        command: &str,
+        target: Option<&str>,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let Some(location) = target.and_then(|name| self.watch_location(name)) else {
+            return writeln!(
+                out,
+                "Expected FUNCTION:SLOT or @OBJECT:OFFSET within limits."
+            );
+        };
+        let name = self.watch_name(location);
+        if command == "unwatch" {
+            return if self.watches.remove(&location) {
+                writeln!(out, "Removed watch {name}.")
+            } else {
+                writeln!(out, "No watch for {name}.")
+            };
+        }
+        if self.watches.contains(&location) {
+            return writeln!(out, "Already watching {name}.");
+        }
+        if self.watches.len() >= MAX_WATCHES {
+            return writeln!(out, "Watch limit reached ({MAX_WATCHES}).");
+        }
+        self.watches.insert(location);
+        writeln!(out, "Watching {name}.")
+    }
+
+    fn watched_change(&self) -> Option<Change> {
+        if self.watches.is_empty() {
+            return None;
+        }
+        self.machine
+            .last_change()
+            .filter(|change| self.watches.contains(&change.location))
+    }
+
+    fn report_watch(&self, change: Change, reverse: bool, out: &mut impl Write) -> io::Result<()> {
+        let name = self.watch_name(change.location);
+        let before = change
+            .before
+            .map_or_else(|| "unset".into(), |v| v.to_string());
+        if reverse {
+            writeln!(out, "Reverse watch {name} | {} -> {before}", change.after)?;
+        } else {
+            writeln!(out, "Watch {name} | {before} -> {}", change.after)?;
         }
         self.location(out)
     }
@@ -552,6 +663,7 @@ mod tests {
             program,
             source,
             breakpoints: BTreeSet::from([1]),
+            watches: BTreeSet::new(),
             resume_visit: false,
             budget: DEFAULT_STEPS,
         }

@@ -11,8 +11,8 @@ use crate::syntax::{Binary, Unary};
 pub const MAX_HISTORY: usize = 16_384;
 const MAX_FRAMES: usize = 64;
 const MAX_OPERANDS: usize = 4096;
-const MAX_ARRAY: usize = 4096;
-const MAX_OBJECTS: usize = 1024;
+pub const MAX_ARRAY: usize = 4096;
+pub const MAX_OBJECTS: usize = 1024;
 const MAX_HEAP_CELLS: usize = 32_768;
 const MAX_INPUT: usize = 4096;
 const MAX_OUTPUT: usize = 4096;
@@ -56,6 +56,20 @@ pub struct State {
 pub enum Step {
     Advanced,
     Finished(Value),
+}
+
+/// A compiled slot across all activations, or a cell in a numbered object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Location {
+    Local { function: usize, slot: usize },
+    Cell { object: usize, offset: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub location: Location,
+    pub before: Option<Value>,
+    pub after: Value,
 }
 
 enum FrameEdit {
@@ -197,6 +211,41 @@ impl<'a> Machine<'a> {
     }
     pub fn history_len(&self) -> usize {
         self.history.len()
+    }
+
+    /// Value-changing store at the tail of the current undo window, if any.
+    /// Frame creation and zero-filling an allocation are not stores.
+    pub fn last_change(&self) -> Option<Change> {
+        let undo = self.history.back()?;
+        let (location, before, after) = if let Some((slot, prior)) = undo.local {
+            let frame = self.frame();
+            (
+                Location::Local {
+                    function: frame.function,
+                    slot,
+                },
+                prior,
+                frame.locals[slot]?,
+            )
+        } else if let HeapEdit::Cell {
+            object,
+            offset,
+            prior,
+        } = undo.heap
+        {
+            (
+                Location::Cell { object, offset },
+                Some(prior),
+                self.state.heap[object][offset],
+            )
+        } else {
+            return None;
+        };
+        (before != Some(after)).then_some(Change {
+            location,
+            before,
+            after,
+        })
     }
 
     /// With history enabled, does the next instruction follow the previous
