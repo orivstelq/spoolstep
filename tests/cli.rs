@@ -144,3 +144,143 @@ fn reverse_continue_from_a_trap_replays_the_same_input_and_failure() {
     assert!(text.contains("Breakpoint at line 11.\nStep 39 | main +9"));
     assert!(text.contains("Consumed input: 3\nTranscript [5]"));
 }
+
+const REPLAY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/replay.spool");
+
+#[test]
+fn historical_navigation_is_silent_and_preserves_the_transcript() {
+    let text = debug(
+        &[REPLAY, "--checkpoints", "--input", "500"],
+        "step 3500\nstate\nheap @0\nio\ncontinue\nhistory\ncheckpoints\nseek 3500\nstate\nheap @0\nio\nseek 0\nio\nseek 14062\nio\nseek 14063\nseek -1\nhistory",
+    );
+    let sample = "Frame 0 main +19\n  0 cells = @0\n  1 n = 376\n  2 slot = 0\nCells [27218, 27156]\nConsumed input: 1\nTranscript [45050]";
+    assert_eq!(text.matches(sample).count(), 2);
+    assert!(text.contains("Step 14062 | range 0..=14062 | undo 4096"));
+    assert!(text.contains("Checkpoint 3072 |"));
+    assert!(text.contains("Seek 3500 | replayed 428"));
+    assert!(text.contains("Consumed input: 0\nTranscript []"));
+    assert_eq!(text.matches("Transcript [").count(), 4);
+    assert_eq!(text.matches("Result 125250").count(), 1);
+    assert!(!text.lines().any(|s| s.parse::<i64>().is_ok()));
+    assert!(text.contains("beyond newest accessible step 14062"));
+    assert!(text.contains("Expected a nonnegative absolute step."));
+    assert!(text.contains("Step 14062 | range 0..=14062 | undo 750"));
+}
+
+#[test]
+fn reverse_search_refills_and_failed_seek_preserves_breakpoint_bypass() {
+    let text = debug(
+        &[REPLAY, "--input", "500", "--checkpoints"],
+        "continue\nbreak 4\nreverse-continue\nseek 18446744073709551615\ncontinue 2\nhistory\nseek 1024\nback 1\nhistory",
+    );
+    assert!(text.contains("Replayed 1024 instructions to refill undo."));
+    assert_eq!(text.matches("Breakpoint at line 4.").count(), 1);
+    assert!(text.contains("Instruction limit reached.\nStep 5 |"));
+    assert!(text.contains("Step 1023 | range 0..=14062"));
+}
+
+#[test]
+fn command_budgets_and_disabled_recording_are_visible() {
+    let text = debug(
+        &[REPLAY, "--steps", "2", "--input", "500"],
+        "continue\nhistory\ncheckpoints\nseek 0\nseek 2",
+    );
+    assert!(text.contains("Instruction limit reached.\nStep 2 |"));
+    assert!(text.contains("range 0..=2 | undo 2"));
+    assert!(text.contains("Checkpoints disabled"));
+    assert!(text.contains("beyond newest accessible step 0"));
+    let run = Command::new(BIN)
+        .args(["run", REPLAY, "--steps", "2", "--input", "500"])
+        .output()
+        .unwrap();
+    assert!(!run.status.success());
+    assert!(
+        String::from_utf8(run.stderr)
+            .unwrap()
+            .contains("still running after 2 instructions")
+    );
+}
+
+#[test]
+fn watches_distinguish_recursive_shadowed_slots_and_real_cell_changes() {
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/watch.spool");
+    let text = debug(
+        &[fixture],
+        "watch f:2\nwatch f:3\nwatch @0:0\nwatch @0:1\nwatches\n\
+        continue\ncontinue\ncontinue\ncontinue\ncontinue\ncontinue\ncontinue\n\
+        reverse-continue\nreverse-continue\nreverse-continue\nunwatch f:3\nwatches",
+    );
+    let hits = text
+        .lines()
+        .filter(|s| s.starts_with("Watch ") || s.starts_with("Reverse watch "))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        hits,
+        [
+            "Watch f:2 (x) | unset -> 2",
+            "Watch f:3 (x) | unset -> 12",
+            "Watch f:2 (x) | unset -> 1",
+            "Watch f:3 (x) | unset -> 11",
+            "Watch f:2 (x) | unset -> 0",
+            "Watch @0:0 | 0 -> 7",
+            "Reverse watch @0:0 | 7 -> 0",
+            "Reverse watch f:2 (x) | 0 -> unset",
+            "Reverse watch f:3 (x) | 11 -> unset",
+        ]
+    );
+    assert!(text.contains("Trap at line 16: array index is outside the object"));
+    assert!(text.contains("Removed watch f:3 (x).\nWatches 3 of 32"));
+}
+
+#[test]
+fn watches_follow_refills_but_do_not_fire_during_seek_or_after_eviction() {
+    let text = debug(
+        &[REPLAY, "--input", "500", "--checkpoints"],
+        "continue\nwatch main:0\nreverse-continue\ncontinue\nwatch @0:0\nseek 1024\nreverse-continue\ncontinue",
+    );
+    assert!(text.contains("Reverse watch main:0 (cells) | @0 -> unset\nStep 2 |"));
+    assert!(text.contains("Watch main:0 (cells) | unset -> @0\nStep 3 |"));
+    assert_eq!(text.matches("Watch @0:0 |").count(), 1);
+    assert!(text.contains("Reverse watch @0:0 | 8694 -> 8228\nStep 972 |"));
+    assert!(text.contains("Watch @0:0 | 8228 -> 8694\nStep 973 |"));
+    let evicted = debug(
+        &[REPLAY, "--input", "1500", "--checkpoints"],
+        "continue\nwatch main:0\nreverse-continue\nhistory",
+    );
+    assert!(evicted.contains("History exhausted."));
+    assert!(!evicted.contains("Reverse watch"));
+    assert!(!evicted.contains("range 0..="));
+}
+
+#[test]
+fn watch_targets_are_bounded_and_visit_bypass_survives_watch_stops() {
+    let mut commands = String::from(
+        "watch missing:0\nwatch main:9\nwatch @1024:0\nwatch @1:4096\nwatch main:0\nwatch main:0\nbreak 1\ncontinue\ncontinue\ncontinue\ncontinue\n",
+    );
+    for i in 0..32 {
+        commands.push_str(&format!("watch @0:{i}\n"));
+    }
+    commands.push_str("watches");
+    let text = debug(&[ONE_LINE], &commands);
+    assert_eq!(text.matches("Expected FUNCTION:SLOT").count(), 4);
+    assert!(text.contains("Already watching main:0"));
+    assert!(text.contains("Watch main:0 (n) | unset -> 0"));
+    assert!(text.contains("Watch main:0 (n) | 0 -> 1"));
+    assert!(text.contains("Breakpoint at line 1.\nStep 11 |"));
+    assert_eq!(text.matches("Breakpoint at line 1.").count(), 2);
+    assert!(text.contains("Watch limit reached (32).\nWatches 32 of 32"));
+}
+
+#[test]
+fn retrying_a_trap_does_not_create_a_second_source_visit() {
+    let text = debug(
+        &[EXAMPLE, "--input", "1,0", "--checkpoints"],
+        "break 12\ncontinue\ncontinue\nseek 12\ncontinue",
+    );
+    assert_eq!(text.matches("Breakpoint at line 12.").count(), 1);
+    assert_eq!(
+        text.matches("Trap at line 12: recorded input exhausted\nStep 11 |")
+            .count(),
+        2
+    );
+}

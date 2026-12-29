@@ -1,0 +1,17 @@
+fn f(n, a) {
+  let x = n;
+  if n {
+    let x = n + 10;
+    x = x;
+    return f(n - 1, a) + x;
+  }
+  store(a, 0, 0);
+  store(a, 0, 7);
+  store(a, 0, 7);
+  return x;
+}
+fn main() {
+  let a = alloc(1);
+  emit(f(2, a));
+  store(a, 1, 9);
+}

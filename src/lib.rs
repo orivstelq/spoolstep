@@ -6,7 +6,9 @@ use std::fmt;
 
 pub use compiler::{Function, Instruction, Operation, Primitive, Program, compile};
 pub use syntax::{Binary, Unary};
-pub use vm::{Frame, Machine, State, Step, Value};
+pub use vm::{
+    Change, Frame, HistoryInfo, Location, MAX_ARRAY, MAX_OBJECTS, Machine, State, Step, Value,
+};
 
 pub const MAX_SOURCE: usize = 65_536;
 

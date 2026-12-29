@@ -1,3 +1,6 @@
+mod replay;
+pub use replay::HistoryInfo;
+
 use std::collections::VecDeque;
 use std::fmt;
 
@@ -8,8 +11,8 @@ use crate::syntax::{Binary, Unary};
 pub const MAX_HISTORY: usize = 16_384;
 const MAX_FRAMES: usize = 64;
 const MAX_OPERANDS: usize = 4096;
-const MAX_ARRAY: usize = 4096;
-const MAX_OBJECTS: usize = 1024;
+pub const MAX_ARRAY: usize = 4096;
+pub const MAX_OBJECTS: usize = 1024;
 const MAX_HEAP_CELLS: usize = 32_768;
 const MAX_INPUT: usize = 4096;
 const MAX_OUTPUT: usize = 4096;
@@ -53,6 +56,20 @@ pub struct State {
 pub enum Step {
     Advanced,
     Finished(Value),
+}
+
+/// A compiled slot across all activations, or a cell in a numbered object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Location {
+    Local { function: usize, slot: usize },
+    Cell { object: usize, offset: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub location: Location,
+    pub before: Option<Value>,
+    pub after: Value,
 }
 
 enum FrameEdit {
@@ -150,6 +167,7 @@ pub struct Machine<'a> {
     state: State,
     history: VecDeque<Undo>,
     history_limit: usize,
+    recording: Option<Box<replay::Recording>>,
     // Keep just the predecessor PC so eviction cannot invent a line entry.
     pc_before_history: Option<usize>,
 }
@@ -183,6 +201,7 @@ impl<'a> Machine<'a> {
             },
             history: VecDeque::new(),
             history_limit,
+            recording: None,
             pc_before_history: None,
         })
     }
@@ -192,6 +211,41 @@ impl<'a> Machine<'a> {
     }
     pub fn history_len(&self) -> usize {
         self.history.len()
+    }
+
+    /// Value-changing store at the tail of the current undo window, if any.
+    /// Frame creation and zero-filling an allocation are not stores.
+    pub fn last_change(&self) -> Option<Change> {
+        let undo = self.history.back()?;
+        let (location, before, after) = if let Some((slot, prior)) = undo.local {
+            let frame = self.frame();
+            (
+                Location::Local {
+                    function: frame.function,
+                    slot,
+                },
+                prior,
+                frame.locals[slot]?,
+            )
+        } else if let HeapEdit::Cell {
+            object,
+            offset,
+            prior,
+        } = undo.heap
+        {
+            (
+                Location::Cell { object, offset },
+                Some(prior),
+                self.state.heap[object][offset],
+            )
+        } else {
+            return None;
+        };
+        (before != Some(after)).then_some(Change {
+            location,
+            before,
+            after,
+        })
     }
 
     /// With history enabled, does the next instruction follow the previous
@@ -253,7 +307,10 @@ impl<'a> Machine<'a> {
                     .and_then(|undo| undo.same_frame_pc());
             }
             self.history.push_back(delta);
+        } else {
+            self.pc_before_history = delta.same_frame_pc();
         }
+        self.record_progress();
         Ok(self.state.result.map_or(Step::Advanced, Step::Finished))
     }
 
@@ -281,7 +338,11 @@ impl<'a> Machine<'a> {
 
     fn arguments(&self, count: usize) -> Result<&[Value], &'static str> {
         let values = &self.state.operands;
-        if values.len() - self.frame().base < count {
+        if values
+            .len()
+            .checked_sub(self.frame().base)
+            .is_none_or(|n| n < count)
+        {
             return Err("operand stack underflow");
         }
         Ok(&values[values.len() - count..])
@@ -413,12 +474,17 @@ impl<'a> Machine<'a> {
                     return Err("array length must be between 1 and 4096");
                 }
                 let object = self.state.heap.len();
-                if object == MAX_OBJECTS || self.state.heap_cells + size > MAX_HEAP_CELLS {
+                let cells = self
+                    .state
+                    .heap_cells
+                    .checked_add(size)
+                    .ok_or("heap limit reached")?;
+                if object == MAX_OBJECTS || cells > MAX_HEAP_CELLS {
                     return Err("heap limit reached");
                 }
                 self.replace_operands(delta, 1, Some(Value::Reference(object)))?;
                 self.state.heap.push(vec![Value::Integer(0); size]);
-                self.state.heap_cells += size;
+                self.state.heap_cells = cells;
                 delta.heap = HeapEdit::Allocated;
                 Ok(())
             }

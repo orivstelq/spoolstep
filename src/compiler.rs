@@ -2,6 +2,8 @@ use crate::Error;
 use crate::syntax::{self, Binary, Expression, ExpressionKind, Statement, StatementKind, Unary};
 use std::collections::HashMap;
 
+pub(crate) const MAX_LOCALS: usize = 64;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Primitive {
     Read,
@@ -140,7 +142,7 @@ impl<'a> Compiler<'a> {
             .last_mut()
             .expect("a function has a lexical scope");
         let slot = self.function.locals.len();
-        if slot == 64 {
+        if slot == MAX_LOCALS {
             return Err(Error::new(line, "function local slot limit exceeded"));
         }
         if scope.contains_key(name) {
