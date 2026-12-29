@@ -18,27 +18,17 @@ The debugger retains a fixed number of undo records and displays how far it can 
 
 A visit continues while the instruction pointer advances by one in the same frame on the same source line. A change of line, a nonsequential jump, a call, or a return starts another visit. After a breakpoint stop, `continue` bypasses the rest of that visit, even across a forward instruction limit.
 
-`reverse-continue` undoes instructions until it reaches an earlier visit’s first instruction on an active breakpoint line. The previous undo record supplies the instruction pointer and identifies frame changes. When a record is evicted, the VM keeps only its instruction pointer if the frame stayed the same. This lets the debugger distinguish a real entry from a partial visit at the oldest retained state. It cannot undo the evicted instruction.
-
-## Verification
-
-Compare the complete machine state after each instruction with saved checkpoints, then reverse over every operation and observe those states in descending order. Replay the same steps and compare the final transcript, input cursor, heap, locals, stack, and frame positions. Exercise trap atomicity, stack depth, history eviction, constancy of compiled source positions, and the real CLI through piped input.
-
-## Sources
-
-- [Engineering Record and Replay for Deployability](https://www.usenix.org/conference/atc17/technical-sessions/presentation/ocallahan) motivates an explicit boundary for nondeterminism.
-- [GDB reverse execution](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Reverse-Execution.html) informed terminal debugger command behavior.
-- [Crafting Interpreters, Calls and Functions](https://github.com/munificent/craftinginterpreters/blob/master/book/calls-and-functions.md) describes operand-stack frames and saved instruction pointers.
+`reverse-continue` undoes instructions until it reaches an earlier visit’s first instruction on an active breakpoint line. The previous undo record supplies the instruction pointer and identifies frame changes. When a record is evicted, the VM keeps only its instruction pointer if the frame stayed the same. This lets the debugger distinguish a real entry from a partial visit at the oldest retained state. Without checkpoints the evicted instruction is lost. With recording enabled, a refill can reconstruct it while its starting state remains accessible.
 
 ## Checkpoint design for v0.2
 
-The debugger opts in with `--checkpoints`. Enable recording only on a fresh machine. Step zero is the initial state and step N is the state after N successful instructions, including the final return. A trap has no successor position. Polling a halted machine does not advance time. The program and owned integer tape remain immutable throughout the session.
+The debugger opts in with `--checkpoints`. The library accepts `Machine::enable_checkpoints` once at step zero. Step zero is the initial state and step N is the state after N successful instructions, including the final return. A trap has no successor position. Polling a halted machine does not advance time. The program and owned integer tape remain immutable throughout the session.
 
 * Each checkpoint owns a deep copy of State (steps, frames with function, PC, base and all local slots, operand stack, all objects and cells, heap cell count, input cursor, transcript and result). It also stores the previous same-frame PC or a frame boundary. This preserves visit detection even at the first instruction after restoration. Breakpoints and terminal output belong to the debugger.
 * Record zero, then every 1,024 steps on first passage only. Keep a high-water step across rewinds. Re-execution cannot fork the timeline. Evict oldest first to fit both 32 checkpoints and 16 MiB. A snapshot fits within 1 MiB under VM limits, and a compile-time check guarantees at least 17 fit. Thus the oldest checkpoint covers the maximum 16,384-record undo ring even at an interval boundary. The newest point is the high-water step. Without checkpoints, expose only the remaining undo window through the current step.
 * Seek checks the range before mutation. A no-op or a backward target in the ring needs no replay. Otherwise restore the last checkpoint at or before the target and execute silently in an isolated machine with recording disabled. Transfer state, predecessor and rebuilt undo ring only on exact success. Failed seeks preserve the machine, retention and debugger resume state. Successful moves reset breakpoint bypass. Explicit seeks ignore stops.
 * Back and reverse searches consume available undo first. At an empty ring the debugger can replay from the preceding checkpoint through the current step to recover a batch of undo records. Each restore spans at most 1,024 instructions. Limit aggregate debugger replay per command to 32,768 instructions. The CLI ring holds 4,096 records, so each full refill covers an interval. No replay writes to the terminal or consults external state.
-* Account logical bytes using checked sums and products of Rust type sizes and populated array lengths, including nested allocations. Undo records include consumed operands and returned locals. These figures exclude unused capacity, allocator metadata, shared code, session controls and allocator or OS effects. They do not predict RSS. Bound restore scratch separately by one machine with at most 1 MiB of state, a 4,096-integer tape and up to 1,024 undo records (at most 16 consumed arguments and 64 returned locals per compiled instruction). Reserve a 4 MiB logical ceiling including a working delta. A failed replay discards its temporary state.
+* Account logical bytes using checked sums and products of Rust type sizes and populated array lengths, including nested allocations. Undo records include consumed operands and returned locals. These figures exclude unused capacity, allocator metadata, shared code, session controls and allocator or OS effects. They do not predict RSS. Bound restore scratch separately by one machine with at most 1 MiB of state, a 4,096-integer tape and up to 1,024 undo records (at most 16 consumed arguments and 64 returned locals per compiled instruction). Enforce a 4 MiB logical ceiling including a working delta. A failed replay discards its temporary state.
 
 ## Watchpoints
 
@@ -47,3 +37,29 @@ The debugger keeps up to 32 distinct locations. `watch f:2` selects compiler slo
 Only successful stores that change the value match. The debugger compares the latest undo record with the current frame or cell. Forward continue stops after the store. Reverse continue examines the record before undo, stops immediately before the store and reports the inverse transition. An immediately repeated forward continue can therefore reproduce the change. A forward breakpoint on the store stops first. A reverse watch at the same position takes priority over the source breakpoint. Stepping, explicit back, seek and internal replay ignore both kinds of stop.
 
 Watches survive frame exits, rewind and checkpoint restoration. They need no event log. Reconstructed undo batches support the same matching until the oldest available step. A trap adds no record and cannot trigger a watch. Watch arguments are parsed locations only.
+
+## Compiler and execution invariants
+
+The tokenizer checks the 65,536-byte source limit before parsing. Identifiers have at most 64 bytes. The parser limits block and expression recursion to 48 levels each and caps each expression at 192 tokens, bounding left-associated trees too. At most 64 functions compile. The parser limits parameters and arguments to 16. The compiler assigns up to 64 distinct slots per function and resolves the innermost declaration first. The signed minimum has a dedicated literal case.
+
+The compiler resolves names and arities before execution. Only compiled programs can enter the public VM API. Functions end with a zero return fallback, so a patched branch to the end of a block always has a successor. Fetch validates the instruction pointer. Slot and function indexing trust the compiler. Expression code leaves one value, statement code consumes its temporary values, and a call saves the stack length below its arguments. The callee cannot consume operands below that base. A return restores the caller's pending operands and supplies a single result, or halts with no live frame.
+
+Integer operations and the absolute counter use checked arithmetic. Objects are append-only and references remain stable until allocation is undone in reverse order. The VM validates object and cell before changing a store. The heap count must equal the sum of object lengths. At most 1,024 arrays of 1 to 4,096 cells fit under the 32,768-cell ceiling. A trap restores the original PC and delta, never entering either history tier. Retrying a trap while resuming a breakpoint stays in the same visit.
+
+## Library and limits
+
+`Machine::reverse` pops exactly one available undo record. It never triggers replay. `refill_history` can reconstruct a batch at the current position when the ring empties. A zero-length ring still supports checkpoint seeks, without individual undo. `history_range` is constant time. `history_info` scans the ring for logical storage totals. A seek to an exact checkpoint can leave the ring empty. Within the immediate ring, seeking backward consumes one delta per instruction. Elsewhere one seek replays at most 1,023 instructions. A forward seek may reconstruct from a checkpoint earlier than the current step.
+
+The configuration is fixed. The CLI limits forward execution to 100,000 instructions per command by default, configurable up to 1,000,000. Reverse command limits and replay allowances are independent. Reverse searches leave the cursor where the search stops. Only seek promises atomic navigation. Logical limits bound populated data. The allocator can reserve spare capacity and process-wide allocation failure is outside the recoverable VM trap model. There is no persistent log, arbitrary state editing or native process debugging.
+
+## Verification strategy
+
+The original tests compare every state while undoing and replaying a complete program. The replay suite saves a forward trace without checkpoints, compares full State values and source visit flags, then mixes exact restores, random access and individual undo. State equality includes private heap counts and frame bases. Fault injection simulates an impossible high-water mark beyond a trap or halt and tests counter exhaustion. A separate trace checks 6,144 reverse transitions across same-line recursion, returns, conditional jumps and loop edges.
+
+Six generated programs use seeds 1 through 6, loop bounds 81 through 86 and odd-term multipliers 3 through 18. An independent Rust sum checks the result and transcript. The longer example and recursive alias test use seeds 42 and 91. Each trace has fewer than 20,000 steps and 128 sampled seeks. The generator updates a u64 by multiplying by 6364136223846793005 and adding one modulo 2^64, then takes the remainder modulo the number of positions. The forward trace shares the production interpreter, so these checks cannot establish all language semantics or prove correctness.
+
+## Sources
+
+- [Engineering Record and Replay for Deployability](https://www.usenix.org/conference/atc17/technical-sessions/presentation/ocallahan) motivates an explicit boundary for nondeterminism.
+- [GDB reverse execution](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Reverse-Execution.html) informed terminal debugger command behavior.
+- [Crafting Interpreters, Calls and Functions](https://github.com/munificent/craftinginterpreters/blob/master/book/calls-and-functions.md) describes operand-stack frames and saved instruction pointers.
