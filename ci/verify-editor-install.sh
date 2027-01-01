@@ -21,7 +21,15 @@ if [[ "$(uname -s)" == Linux ]]; then code_command=(xvfb-run -a "${code_command[
 installed=$(find "$extensions" -path '*/bin/spoolstep-dap' -type f -print)
 test -x "$installed"
 unzip -p "$vsix" extension/bin/spoolstep-dap | cmp - "$installed"
-env SPOOLSTEP_FAILURE_RECIPE="$recipe" SPOOLSTEP_HOST_REPORT="$output/editor-host.json" "${code_command[@]}" --new-window --wait --user-data-dir "$profile" --extensions-dir "$extensions" --extensionDevelopmentPath "$root/editor/tests/host" --extensionTestsPath "$root/editor/tests/host/run.cjs" --skip-welcome --skip-release-notes --disable-workspace-trust "$workspace"
+host_command=("${code_command[@]}")
+if [[ "$(uname -s)" == Linux ]]; then
+  # The CLI can detach from Xvfb before the extension test writes its report.
+  # Keep the actual Electron executable and the virtual display in the foreground.
+  editor_binary="$(dirname "${SPOOLSTEP_CODE:?provide the pinned Linux Code CLI}")/../code"
+  test -x "$editor_binary"
+  host_command=(xvfb-run -a "$editor_binary" --verbose)
+fi
+env SPOOLSTEP_FAILURE_RECIPE="$recipe" SPOOLSTEP_HOST_REPORT="$output/editor-host.json" "${host_command[@]}" --new-window --wait --user-data-dir "$profile" --extensions-dir "$extensions" --extensionDevelopmentPath "$root/editor/tests/host" --extensionTestsPath "$root/editor/tests/host/run.cjs" --skip-welcome --skip-release-notes --disable-workspace-trust "$workspace"
 python3 - "$output/editor-host.json" <<'PY'
 import json, sys
 report = json.load(open(sys.argv[1]))

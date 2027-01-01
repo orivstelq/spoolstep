@@ -40,6 +40,8 @@ jobs:
           rustc -Vv
           cargo -V
           uname -sm
+          git rev-parse HEAD
+          git rev-parse HEAD^{tree}
           if [[ "$RUSTUP_TOOLCHAIN" != stable ]]; then
             test "$(rustc -V | cut -d' ' -f2)" = "$RUSTUP_TOOLCHAIN"
           fi
@@ -48,6 +50,7 @@ jobs:
             *) exit 1 ;;
           esac
       - name: Native packages, consumer, WASM, protocol, checksums
+        id: native
         shell: bash
         run: bash ci/qualify-target.sh "$RUNNER_TEMP/qualification"
       - name: Install pinned editor and verify actual packaged VSIX
@@ -58,13 +61,14 @@ jobs:
           export SPOOLSTEP_CODE
           bash ci/verify-editor-install.sh "$RUNNER_TEMP/qualification"
       - name: Install browser automation dependencies
-        if: matrix.rust == 'stable' && matrix.os == 'ubuntu-24.04'
+        id: browser_setup
+        if: always() && steps.native.outcome == 'success' && matrix.rust == 'stable' && matrix.os == 'ubuntu-24.04'
         shell: bash
         run: |
           npm --prefix web ci --ignore-scripts --no-audit --no-fund
           (cd web && npx --no-install playwright install --with-deps chromium firefox webkit)
       - name: Browser qualification and actual CI handoff
-        if: matrix.rust == 'stable' && matrix.os == 'ubuntu-24.04'
+        if: always() && steps.browser_setup.outcome == 'success'
         shell: bash
         run: |
           node web/build.mjs
@@ -75,7 +79,7 @@ jobs:
           SPOOLSTEP_NATIVE="$native" SPOOLSTEP_SUITE="$suite" SPOOLSTEP_FAILURE_RECIPE="$recipe" PHASE3_EVIDENCE_DIR="$RUNNER_TEMP/browser-handoff" node --test web/tests/phase3-handoff.mjs
           PHASE2_EVIDENCE_DIR="$RUNNER_TEMP/browser-performance" node web/tests/measure.mjs
       - name: Unmodified stable Firefox
-        if: matrix.rust == 'stable' && matrix.os == 'ubuntu-24.04'
+        if: always() && steps.browser_setup.outcome == 'success'
         shell: bash
         run: |
           mkdir "$RUNNER_TEMP/firefox-tools"
@@ -89,9 +93,10 @@ jobs:
           ./firefox/firefox --version
           ./geckodriver --version
           cd "$GITHUB_WORKSPACE"
+          node web/build.mjs
           python3 web/tests/firefox-stable.py --firefox "$RUNNER_TEMP/firefox-tools/firefox/firefox" --driver "$RUNNER_TEMP/firefox-tools/geckodriver" --recipe "$RUNNER_TEMP/qualification/ci-fail/artifacts/case-001.json" --output "$RUNNER_TEMP/stable-firefox"
       - name: Clean packaging rehearsal and rollback
-        if: matrix.rust == 'stable'
+        if: always() && steps.native.outcome == 'success' && matrix.rust == 'stable'
         shell: bash
         run: bash ci/rehearse-phase3.sh "$RUNNER_TEMP/rehearsal"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

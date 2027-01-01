@@ -1044,10 +1044,11 @@ impl Adapter {
             self.last = stop.kind;
             let s = self.current().map_err(io::Error::other)?;
             if job.forward && s.state().transcript.len() > job.transcript_before {
-                let output = s.state().transcript[job.transcript_before..]
-                    .iter()
-                    .map(|v| format!("{v}\n"))
-                    .collect::<String>();
+                use std::fmt::Write as _;
+                let mut output = String::new();
+                for value in &s.state().transcript[job.transcript_before..] {
+                    writeln!(output, "{value}").map_err(io::Error::other)?;
+                }
                 out.event("output", json!({"category":"stdout","output":output}))?;
             }
             self.stopped(out, false)?;
