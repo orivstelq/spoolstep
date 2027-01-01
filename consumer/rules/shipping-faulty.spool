@@ -1,0 +1,19 @@
+// synthetic shipping discount; all amounts are integer cents
+fn main() {
+  let subtotal_cents = read();
+  let shipping_cents = read();
+  let member_flag = read();
+  let qualifies = subtotal_cents > 10000;
+  let discount_cents = 0;
+  if qualifies {
+    discount_cents = shipping_cents / 2;
+  } else {
+    if member_flag {
+      if subtotal_cents >= 5000 {
+        discount_cents = shipping_cents / 4;
+      }
+    }
+  }
+  emit(discount_cents);
+  return subtotal_cents + (shipping_cents - discount_cents);
+}

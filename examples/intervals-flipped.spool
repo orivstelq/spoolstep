@@ -1,0 +1,21 @@
+// The destination index is reversed; the emitted amounts are unchanged.
+fn post(buffer, index, change) {
+  let current = load(buffer, index);
+  return store(buffer, index, current + change);
+}
+
+fn main() {
+  let buckets = alloc(2);
+  let remaining = read();
+  while remaining > 0 {
+    let bucket = read();
+    let change = read();
+    emit(post(buckets, 1 - bucket, change));
+    remaining = remaining - 1;
+  }
+  if load(buckets, 0) > load(buckets, 1) {
+    return load(buckets, 0);
+  } else {
+    return load(buckets, 1);
+  }
+}

@@ -1,5 +1,7 @@
 mod replay;
-pub use replay::HistoryInfo;
+pub use replay::{
+    CHECKPOINT_INTERVAL, HistoryInfo, MAX_CHECKPOINT_BYTES, MAX_CHECKPOINTS, ReplayError,
+};
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -38,6 +40,13 @@ pub struct Frame {
     pub instruction: usize,
     pub locals: Vec<Option<Value>>,
     pub(crate) base: usize,
+}
+
+impl Frame {
+    /// Operand stack boundary belonging to this activation.
+    pub fn base(&self) -> usize {
+        self.base
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -213,9 +222,9 @@ impl<'a> Machine<'a> {
         self.history.len()
     }
 
-    /// Value-changing store at the tail of the current undo window, if any.
-    /// Frame creation and zero-filling an allocation are not stores.
-    pub fn last_change(&self) -> Option<Change> {
+    /// Most recent completed instruction's store, including same-value stores.
+    /// Returns None if that instruction is not retained or did not store.
+    pub fn last_store(&self) -> Option<Change> {
         let undo = self.history.back()?;
         let (location, before, after) = if let Some((slot, prior)) = undo.local {
             let frame = self.frame();
@@ -241,11 +250,18 @@ impl<'a> Machine<'a> {
         } else {
             return None;
         };
-        (before != Some(after)).then_some(Change {
+        Some(Change {
             location,
             before,
             after,
         })
+    }
+
+    /// Value-changing store at the tail of the current undo window, if any.
+    /// Frame creation and zero-filling an allocation are not stores.
+    pub fn last_change(&self) -> Option<Change> {
+        self.last_store()
+            .filter(|store| store.before != Some(store.after))
     }
 
     /// With history enabled, does the next instruction follow the previous

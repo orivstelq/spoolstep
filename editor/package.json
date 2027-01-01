@@ -1,0 +1,143 @@
+{
+  "name": "spoolstep-debugger",
+  "displayName": "Spoolstep Debugger (local RC)",
+  "description": "Reversible debugging of local Spoolstep programs and verified replay recipes.",
+  "version": "0.3.0",
+  "publisher": "spoolstep-local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Debuggers"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./src/extension.cjs",
+  "activationEvents": [
+    "onDebug:spoolstep",
+    "onCommand:spoolstep.openReplay",
+    "onCommand:spoolstep.inspectPosition"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "spoolstep",
+        "aliases": [
+          "Spoolstep"
+        ],
+        "extensions": [
+          ".spool"
+        ]
+      }
+    ],
+    "grammars": [
+      {
+        "language": "spoolstep",
+        "scopeName": "source.spoolstep",
+        "path": "./src/spoolstep.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "spoolstep.openReplay",
+        "title": "Spoolstep: Open Verified Replay"
+      },
+      {
+        "command": "spoolstep.inspectPosition",
+        "title": "Spoolstep: Inspect VM Position"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "spoolstep",
+        "label": "Spoolstep",
+        "languages": [
+          "spoolstep"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Local Spoolstep source file"
+              },
+              "recipe": {
+                "type": "string",
+                "description": "Local portable replay recipe; use instead of program"
+              },
+              "sourceFile": {
+                "type": "string",
+                "description": "Explicit local source for a source-reference recipe"
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^-?(0|[1-9][0-9]*)$"
+                },
+                "description": "Recorded signed i64 decimal strings",
+                "default": []
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": true
+              },
+              "checkpoints": {
+                "type": "boolean",
+                "default": true
+              },
+              "steps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000,
+                "default": 100000
+              },
+              "history": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16384,
+                "default": 4096
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "name": "Spoolstep: Current file",
+            "type": "spoolstep",
+            "request": "launch",
+            "program": "${file}",
+            "input": [],
+            "stopOnEntry": true,
+            "checkpoints": true
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Spoolstep: Launch program",
+            "body": {
+              "name": "Launch Spoolstep",
+              "type": "spoolstep",
+              "request": "launch",
+              "program": "${file}",
+              "input": [],
+              "stopOnEntry": true,
+              "checkpoints": true
+            }
+          },
+          {
+            "label": "Spoolstep: Reopen recipe",
+            "body": {
+              "name": "Reopen Spoolstep recipe",
+              "type": "spoolstep",
+              "request": "launch",
+              "recipe": "${workspaceFolder}/failure.json"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

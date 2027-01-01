@@ -17,7 +17,13 @@ work=$(mktemp -d "${RUNNER_TEMP:-target}/spoolstep.XXXXXXXX")
 mkdir "$out" "$work/$name" "$work/check"
 cp "$binary" "$work/$name/spoolstep"
 cp -R LICENSE README.md CHANGELOG.md examples docs benchmarks "$work/$name/"
+mkdir -p "$work/$name/tests/fixtures"
+cp -R tests/fixtures/recipes "$work/$name/tests/fixtures/"
 printf '%s\n' "$commit" > "$work/$name/COMMIT"
+# COMMIT identifies the Git base. A local dirty candidate also needs its source identity.
+if test -z "$(git status --porcelain=v1 --untracked-files=all)"; then source_status=clean; else source_status=dirty; fi
+source_hash=$(git ls-files --cached --others --exclude-standard -z | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')
+printf 'base_commit=%s\nworktree=%s\nmanifest_sha256=%s\n' "$commit" "$source_status" "$source_hash" > "$work/$name/SOURCE"
 rustc -Vv > "$work/$name/TOOLCHAIN"
 (
   cd "$work/$name"
@@ -25,7 +31,30 @@ rustc -Vv > "$work/$name/TOOLCHAIN"
     shasum -a 256 "$path"
   done > SHA256SUMS
 )
-COPYFILE_DISABLE=1 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
+# Fix archive metadata at creation time. Preserve each binary's exact bytes and
+# executable mode. This makes independently built package archives comparable.
+python3 - "$work/$name" "$out/$name.tar.gz" <<'PYARCHIVE'
+import gzip
+from pathlib import Path
+import sys
+import tarfile
+source, destination = map(Path, sys.argv[1:])
+with destination.open("wb") as raw:
+    with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+            for path in (source, *sorted(source.rglob("*"))):
+                name = str(Path(source.name) / path.relative_to(source))
+                info = tar.gettarinfo(path, name)
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mtime = 1700000000
+                info.mode = 0o755 if path.is_dir() or info.mode & 0o111 else 0o644
+                if path.is_file():
+                    with path.open("rb") as data:
+                        tar.addfile(info, data)
+                else:
+                    tar.addfile(info)
+PYARCHIVE
 (
   cd "$out"
   shasum -a 256 "$name.tar.gz" | tee "$name.tar.gz.sha256"
@@ -36,6 +65,7 @@ cmp "$binary" "$work/check/$name/spoolstep"
 cd "$work/check/$name"
 shasum -a 256 -c SHA256SUMS
 test "$(cat COMMIT)" = "$commit"
+grep -Fxq "manifest_sha256=$source_hash" SOURCE
 file spoolstep | grep -E "$architecture"
 test "$(./spoolstep --version)" = "spoolstep $version"
 ./spoolstep run examples/intervals.spool --input 3,0,5,1,7,0,4 | diff -u <(printf '5\n7\n9\nResult 9\n') -
@@ -86,3 +116,13 @@ echo "$retry"
 grep -Fq 'Seek failed: step 12 beyond newest accessible step 11' <<<"$retry"
 grep -Fq 'Trap at line 12: recorded input exhausted' <<<"$retry"
 diff -u <(sed -n '2,5p' <<<"$retry") <(sed -n '7,10p' <<<"$retry")
+
+# Verify the portable recipe adapter as shipped.
+./spoolstep validate tests/fixtures/recipes/replay-v1.json | grep -Fq '"status":"verified_match"'
+./spoolstep validate tests/fixtures/recipes/trap-v1.json | grep -Fq '"kind":"trap"'
+
+./spoolstep validate tests/fixtures/recipes/shipping-failure-v1.json | grep -Fq '"status":"verified_match"'
+if ./spoolstep validate tests/fixtures/recipes/shipping-view-v1.json > "$work/view-only.json" 2>/dev/null; then
+  echo "View-only recipe should not verify" >&2; exit 1
+fi
+grep -Fq '"status":"view_only"' "$work/view-only.json"

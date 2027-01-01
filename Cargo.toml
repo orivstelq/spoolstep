@@ -1,10 +1,12 @@
 [package]
 name = "spoolstep"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
 description = "A reversible bytecode runtime and terminal debugger"
 license = "MIT"
+repository = "https://github.com/orivstelq/spoolstep"
+include = ["src/**", "tests/**", "examples/**", "docs/**", "benchmarks/**", "README.md", "CHANGELOG.md", "LICENSE", "Cargo.lock", "web/README.md"]
 
 [lib]
 path = "src/lib.rs"
@@ -12,3 +14,12 @@ path = "src/lib.rs"
 [[bin]]
 name = "spoolstep"
 path = "src/main.rs"
+
+[features]
+default = ["portable-replay"]
+portable-replay = ["dep:serde", "dep:serde_json", "dep:sha2"]
+
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
+sha2 = { version = "=0.10.9", optional = true }

@@ -1,0 +1,15 @@
+{
+  "name": "spoolstep-browser",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node serve.mjs",
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
+    "check": "node --check src/app.js && node --check src/worker.js && node --check src/bridge.js && node --check build.mjs && node --check serve.mjs && node --check src/landing.js"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

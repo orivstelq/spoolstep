@@ -1,0 +1,9 @@
+fn main() {
+  let a = alloc(2);
+  let b = a;
+  store(a, 0, 0);
+  store(b, 0, 7);
+  store(a, 1, a);
+  emit(load(b, 0));
+  return a;
+}

@@ -1,16 +1,18 @@
 # Spoolstep
 
+**Spoolstep 0.3.0** adds browser investigation, portable replay, CI and editor workflows. See the [release qualification](docs/release-0.3.0.md).
+
 Spoolstep compiles a small language to stack bytecode and runs it in a reversible terminal debugger. Step backward over a function return, a heap write, or an emitted value, then repeat the instruction against the same recorded input.
 
 ## Install and run
 
-Download the archive for your platform and its matching `.sha256` file from the [v0.2.0 release](https://github.com/orivstelq/spoolstep/releases/tag/v0.2.0). Use `aarch64-apple-darwin` for Apple silicon or `x86_64-unknown-linux-gnu` for x86-64 Linux with glibc. The native archives include the examples. No distribution signing or notarization is claimed.
+Download the archive for your platform and its matching `.sha256` file from the [v0.3.0 release](https://github.com/orivstelq/spoolstep/releases/tag/v0.3.0) once published. Use `aarch64-apple-darwin` for Apple silicon or `x86_64-unknown-linux-gnu` for x86-64 Linux with glibc. The native archives include the examples. No distribution signing or notarization is claimed.
 
 From the download directory, set the target for your platform and verify the archive before extraction.
 
 ~~~sh
 target=aarch64-apple-darwin  # or x86_64-unknown-linux-gnu
-name=spoolstep-0.2.0-$target
+name=spoolstep-0.3.0-$target
 shasum -a 256 -c "$name.tar.gz.sha256" &&
   tar -xzf "$name.tar.gz" &&
   cd "$name" &&
@@ -20,10 +22,10 @@ shasum -a 256 -c "$name.tar.gz.sha256" &&
 
 Run `./spoolstep run examples/triangular.spool --input 6` from the extracted directory. Use `./spoolstep` in place of `cargo run --quiet --locked --` in the examples below.
 
-To build from source, use Rust 1.85 or later. The runtime has no third-party dependencies.
+To build from source, use Rust 1.85 or later. The VM and debugger session have no third-party dependencies. The default CLI also enables the optional portable replay adapter.
 
 ~~~sh
-git clone --branch v0.2.0 https://github.com/orivstelq/spoolstep.git
+git clone --branch v0.3.0 https://github.com/orivstelq/spoolstep.git
 cd spoolstep
 cargo install --locked --path .
 spoolstep run examples/intervals.spool --input 3,0,5,1,7,0,4
@@ -167,3 +169,48 @@ target/release/spoolstep --help
 ~~~
 
 Tests verify whole-state equality at every instruction through reverse execution and replay. They also exercise trap atomicity, bounded history, recursion, and the terminal interface. See the [design](docs/design.md), [measurements](benchmarks/README.md), [local release verification](docs/release-0.2.0.md), [changelog](CHANGELOG.md) and [MIT license](LICENSE).
+
+## Embed the debugger or share a replay
+
+Rust clients can compile once and create a `session::Session` for each input tape. Execute typed actions, inspect frames and state, set watches and breakpoints, and supply cancellation callbacks. The [embedding example](examples/embed.rs) uses the dependency-free session API. Run it with `cargo run --locked --no-default-features --example embed`.
+
+The current source checkout includes the optional portable replay adapter in the default CLI. Preview an export before recording it, then validate or reopen the resulting recipe in another process.
+
+~~~sh
+spoolstep record examples/replay.spool --input 500 --checkpoints --sample 3500 --preview
+spoolstep record examples/replay.spool --input 500 --checkpoints --sample 3500 --output replay.json
+spoolstep validate replay.json
+spoolstep reopen replay.json --debug
+~~~
+
+Recipes can contain exact source and input, so review the preview before sharing. `--source-reference` stores the source digest and requires explicitly supplying `--source` when reopening. `--redact` produces a view-only record. The [recipe format](docs/replay-recipe.md) documents canonical state hashes, stops, compatibility and resource limits. Dependencies for portable recipes are confined to the optional `portable-replay` Cargo feature. To embed only the core, use `default-features = false`.
+
+## Browser debugger
+
+The current source checkout also includes a static browser debugger. It runs the Rust engine in a WebAssembly worker. From the repository root:
+
+~~~sh
+rustup target add wasm32-unknown-unknown --toolchain stable
+npm --prefix web ci --ignore-scripts --no-audit --no-fund
+npm --prefix web run build
+PORT=48327 npm --prefix web run serve
+~~~
+
+Open [http://127.0.0.1:48327/](http://127.0.0.1:48327/) and select **Compare identical output** to locate the first differing heap destination between the two intervals programs. The [browser guide](web/README.md) covers local import, replay export, offline use, installation, verification and the comparison contract.
+
+## Embedded use, CI and editor
+
+The [standalone Rust consumer](consumer/README.md) uses the locally packaged candidate from an independent Cargo application. It models a synthetic shipping discount rule and records the first incorrect decision at the 10,000-cent threshold.
+
+Build the provider-neutral suite runner and DAP adapter:
+
+~~~sh
+cargo build --release --locked --manifest-path adapters/native/Cargo.toml
+SPOOLSTEP_SUITE="$PWD/adapters/native/target/release/spoolstep-suite" bash ci/run-suite.sh consumer/ci-pass.json /tmp/spoolstep-corrected none
+SPOOLSTEP_SUITE="$PWD/adapters/native/target/release/spoolstep-suite" bash ci/run-suite.sh consumer/ci-fail.json /tmp/spoolstep-faulty full
+node editor/package.mjs
+~~~
+
+The faulty suite exits with status 1 and the explicit `full` policy produces a synthetic failure recipe. The browser debugger and local VS Code extension reopen it at the verified operation. Choose [the interactive guide](web/README.md) for the browser, [the editor guide](docs/editor.md) for local VSIX installation, and the [CI example](ci/examples/spoolstep-suite.yml) for an unactivated hosted workflow template. The [adoption exercise](docs/adoption-exercise.md) is prepared for an independent participant.
+
+Run `bash ci/verify-phase3.sh` for local cumulative qualification and consult the [phase handoff](docs/engineering/phase-3.md) for the release decision and rollback instructions.

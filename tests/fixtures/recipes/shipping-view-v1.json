@@ -1,0 +1,31 @@
+{
+  "schema": "spoolstep-recipe-1",
+  "semantics": "spoolstep-vm-1",
+  "compiler": "spoolstep-compiler-1",
+  "view_only": true,
+  "source": null,
+  "source_sha256": "",
+  "input": null,
+  "input_sha256": "",
+  "settings": {
+    "steps": "10",
+    "history": "4096",
+    "checkpoints": true,
+    "replay": "32768"
+  },
+  "breakpoints": [],
+  "stop_step": "10",
+  "terminal": {
+    "kind": "instruction_budget"
+  },
+  "samples": [
+    {
+      "step": "0",
+      "sha256": "f93508fabaad22fecb61e4afdd87f02c7d3d53a75a0334b5efed8949bf6f54cc"
+    },
+    {
+      "step": "10",
+      "sha256": "30e9205c2cb4ba15e66c2f2dd78234b2db560b3514c6f9291e1981f583a0c5a7"
+    }
+  ]
+}

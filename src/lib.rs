@@ -1,4 +1,7 @@
 mod compiler;
+#[cfg(feature = "portable-replay")]
+pub mod portable;
+pub mod session;
 mod syntax;
 mod vm;
 
@@ -7,7 +10,8 @@ use std::fmt;
 pub use compiler::{Function, Instruction, Operation, Primitive, Program, compile};
 pub use syntax::{Binary, Unary};
 pub use vm::{
-    Change, Frame, HistoryInfo, Location, MAX_ARRAY, MAX_OBJECTS, Machine, State, Step, Value,
+    CHECKPOINT_INTERVAL, Change, Frame, HistoryInfo, Location, MAX_ARRAY, MAX_CHECKPOINT_BYTES,
+    MAX_CHECKPOINTS, MAX_HISTORY, MAX_OBJECTS, Machine, ReplayError, State, Step, Value,
 };
 
 pub const MAX_SOURCE: usize = 65_536;
@@ -38,3 +42,6 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod evaluator_tests;

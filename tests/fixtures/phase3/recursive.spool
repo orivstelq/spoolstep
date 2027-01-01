@@ -1,0 +1,8 @@
+fn f(n) {
+  if n == 0 { return 0; }
+  let x = n;
+  return f(n-1) + x;
+}
+fn main() {
+  return f(2);
+}

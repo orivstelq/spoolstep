@@ -1,0 +1,5 @@
+fn main() {
+  let a = alloc(4096);
+  store(a, 0, a);
+  return a;
+}

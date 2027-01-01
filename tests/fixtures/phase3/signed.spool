@@ -1,0 +1,6 @@
+fn main() {
+  emit(read());
+  emit(read());
+  emit(read());
+  return emit(read());
+}
