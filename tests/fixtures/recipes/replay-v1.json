@@ -1,0 +1,61 @@
+{
+  "schema": "spoolstep-recipe-1",
+  "semantics": "spoolstep-vm-1",
+  "compiler": "spoolstep-compiler-1",
+  "view_only": false,
+  "source": "// Use --input 500. Each hundredth update emits the running total.\nfn main() {\n  let cells = alloc(2);\n  let n = read();\n  while n > 0 {\n    let slot = n % 2;\n    store(cells, slot, load(cells, slot) + n);\n    n = n - 1;\n    if n % 100 == 0 {\n      emit(load(cells, 0) + load(cells, 1));\n    }\n  }\n  return load(cells, 0) + load(cells, 1);\n}\n",
+  "source_sha256": "a36e2d69abbb2f2a0d0bfe86c89f943b5c239586997478e00e9241be9de7fa33",
+  "input": [
+    "500"
+  ],
+  "input_sha256": "bcaa6a2c6ed2be880588c95331af2430dfc82be2c57921d60b83f9fa5f261db9",
+  "settings": {
+    "steps": "100000",
+    "history": "4096",
+    "checkpoints": true,
+    "replay": "32768"
+  },
+  "breakpoints": [],
+  "stop_step": "14062",
+  "terminal": {
+    "kind": "halt"
+  },
+  "samples": [
+    {
+      "step": "0",
+      "sha256": "dedbb34617bfd569e81d58989427a02df653dbd5127a2c36f28f797056f3dcc6"
+    },
+    {
+      "step": "1023",
+      "sha256": "ebe08a0d56afe0cd653be1c1963b473555ccebbd84a5e30aa10828f475081b0d"
+    },
+    {
+      "step": "1024",
+      "sha256": "6bd7bc816619c35a48934d38487a5db4898ca06e6e4aa83048f9aed7ba59920c"
+    },
+    {
+      "step": "1025",
+      "sha256": "d6d271599d6f68c369af4c17c86f3f387dc7655d36d4a56418bb8efcc48b11ee"
+    },
+    {
+      "step": "3500",
+      "sha256": "9e993caf64112e31560e87b89653649ef834bcc287337ca7a736e1b1a94853c1"
+    },
+    {
+      "step": "4095",
+      "sha256": "0716c7fece4e2ca877f8d063b6440b6f82238bd53eeef1f0dcd8a98ad60b164a"
+    },
+    {
+      "step": "4096",
+      "sha256": "0916437afbd6f237c8e20f303f9dbb890c9e801c7dc159ddbf133e7e0c544133"
+    },
+    {
+      "step": "4097",
+      "sha256": "6359df498a1be16231ab7e7e8c533afce930492d6fc7804efd8373033521237d"
+    },
+    {
+      "step": "14062",
+      "sha256": "dfe5bf8da65d6f1b2ef9b1e2c5b94950bbbd8db8ed1d2047a7a7241ae0654f6b"
+    }
+  ]
+}

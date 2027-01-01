@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#192925" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'"
+    />
+    <title>Spoolstep · Reversible debugger</title>
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#source">Skip to source editor</a>
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Spoolstep home"
+        ><img src="icon.svg" alt="" width="32" height="32" /><span
+          >spoolstep<small>Browser debugger</small></span
+        ></a
+      >
+      <nav class="top-nav" aria-label="Workspace">
+        <button class="nav-tab active" id="debug-tab" aria-current="page">
+          Debugger</button
+        ><button class="nav-tab" id="compare-tab">Compare</button>
+      </nav>
+      <div class="top-actions">
+        <span class="local-status" id="runtime-status" role="status"
+          >Loading local engine</span
+        ><a class="quiet landing-link" href="landing.html">Guide</a
+        ><button
+          id="theme"
+          class="quiet"
+          aria-label="Toggle light or dark theme"
+        >
+          Light</button
+        ><button id="offline" class="quiet">Offline</button>
+      </div>
+    </header>
+    <main>
+      <section id="debug-panel" aria-label="Debugger workspace">
+        <div class="workspace-head">
+          <div>
+            <h1>Run, inspect, and rewind.</h1>
+            <p>Explore the execution state behind each instruction.</p>
+          </div>
+          <button id="demo" class="demo-button">
+            Compare identical output <span aria-hidden="true">↗</span>
+          </button>
+        </div>
+        <section class="setup" aria-label="Program and execution settings">
+          <div class="field example-field">
+            <label for="example">Program</label
+            ><select id="example" aria-label="Example program">
+              <option>Loading examples…</option>
+            </select>
+          </div>
+          <div class="field tape-field">
+            <label for="tape">Input tape <span>signed integers</span></label
+            ><input
+              id="tape"
+              type="text"
+              spellcheck="false"
+              value="3,0,5,1,7,0,4"
+              placeholder="1,2,3"
+              autocomplete="off"
+            />
+          </div>
+          <div class="field budget-field">
+            <label for="budget">Instruction budget</label
+            ><input
+              id="budget"
+              type="number"
+              min="1"
+              max="1000000"
+              value="100000"
+              inputmode="numeric"
+            />
+          </div>
+          <div class="checks">
+            <label class="checkbox"
+              ><input id="checkpoints" type="checkbox" checked />
+              Checkpoints</label
+            ><button id="compile" class="primary">Compile</button
+            ><button id="reset" class="quiet">Reset</button>
+          </div>
+        </section>
+        <section class="control-panel" aria-label="Execution controls">
+          <div class="controls">
+            <button id="back" class="control" title="Shift+F10">
+              <span aria-hidden="true">‹</span> Back</button
+            ><button id="step" class="control" title="F10">
+              Step <span aria-hidden="true">›</span>
+            </button>
+            <div class="divider"></div>
+            <button id="reverse" class="control" title="Shift+F5">
+              <span aria-hidden="true">◀</span> Reverse continue</button
+            ><button id="continue" class="run-button" title="F5">
+              <span aria-hidden="true">▶</span> Continue</button
+            ><button id="cancel" class="cancel-button" disabled>Cancel</button
+            ><button id="hard-stop" class="quiet" hidden>
+              Terminate worker
+            </button>
+          </div>
+          <div
+            class="exec-status"
+            id="execution-status"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="status-dot"></span><span>Waiting for engine</span>
+          </div>
+        </section>
+        <section class="timeline-panel" aria-label="Execution history">
+          <div class="timeline-top">
+            <div>
+              <span class="section-label">Instruction position</span
+              ><strong id="step-number">0</strong>
+            </div>
+            <div class="history-label" id="history-label">
+              No recorded history
+            </div>
+            <form id="seek-form" class="seek-form">
+              <label for="seek">Seek</label
+              ><input
+                id="seek"
+                type="text"
+                inputmode="numeric"
+                value="0"
+                autocomplete="off"
+              /><button id="seek-go" class="quiet" type="submit">Go</button>
+            </form>
+          </div>
+          <div
+            class="timeline-track"
+            id="timeline-track"
+            aria-hidden="true"
+          ></div>
+          <input
+            id="timeline"
+            type="range"
+            min="0"
+            max="1000"
+            value="0"
+            aria-label="Seek within retained history"
+            disabled
+          />
+          <div class="timeline-bottom">
+            <span id="timeline-min">0</span
+            ><span id="timeline-metadata"
+              >◆ checkpoints · striped area evicted</span
+            ><span id="timeline-max">0</span>
+          </div>
+          <details class="checkpoint-details">
+            <summary>Checkpoint positions</summary>
+            <div id="checkpoint-points" class="checkpoint-points"></div>
+          </details>
+        </section>
+        <div class="workspace-grid">
+          <section class="panel source-panel" aria-label="Source editor">
+            <div class="panel-heading">
+              <div>
+                <h2>Source</h2>
+                <span id="source-filename" class="muted">intervals.spool</span>
+              </div>
+              <div class="panel-actions">
+                <button id="file-button" class="quiet">Open file</button
+                ><input
+                  id="local-file"
+                  type="file"
+                  accept=".spool,.json,text/plain,application/json"
+                  hidden
+                />
+              </div>
+            </div>
+            <div class="source-editor">
+              <div
+                id="gutter"
+                class="gutter"
+                aria-label="Source breakpoints"
+              ></div>
+              <textarea
+                id="source"
+                aria-label="Spoolstep source code"
+                spellcheck="false"
+                wrap="off"
+                autocapitalize="off"
+                autocomplete="off"
+              ></textarea>
+            </div>
+            <div
+              id="diagnostic"
+              class="diagnostic"
+              role="status"
+              aria-live="polite"
+            ></div>
+            <div class="source-footer">
+              <span id="bp-summary">No breakpoints</span
+              ><span>Click a line to toggle a breakpoint.</span>
+              <form id="break-form" class="break-form">
+                <label for="break-line">Line</label
+                ><input
+                  id="break-line"
+                  type="number"
+                  min="1"
+                  inputmode="numeric"
+                  placeholder="13"
+                  aria-label="Breakpoint line"
+                /><button type="submit">Toggle break</button>
+              </form>
+            </div>
+          </section>
+          <section class="panel bytecode-panel" aria-label="Bytecode">
+            <div class="panel-heading">
+              <div>
+                <h2>Bytecode</h2>
+                <span id="current-instruction" class="muted"
+                  >Select a function</span
+                >
+              </div>
+              <select id="function" aria-label="Bytecode function"></select>
+            </div>
+            <div id="bytecode" class="data-scroll">
+              <p class="empty">Compile to inspect instructions.</p>
+            </div>
+            <div
+              id="bytecode-page"
+              class="pager"
+              aria-label="Bytecode pagination"
+            ></div>
+          </section>
+          <section class="panel inspect-panel" aria-label="State inspector">
+            <div class="panel-heading">
+              <div>
+                <h2>State inspector</h2>
+                <span id="frame-summary" class="muted">No live frame</span>
+              </div>
+              <select id="frame" aria-label="Active frame"></select>
+            </div>
+            <div class="inspector-tabs" role="tablist" aria-label="State views">
+              <button role="tab" aria-selected="true" data-view="locals">
+                Locals</button
+              ><button
+                role="tab"
+                aria-selected="false"
+                data-view="heap_objects"
+              >
+                Heap</button
+              ><button role="tab" aria-selected="false" data-view="stack">
+                Stack</button
+              ><button role="tab" aria-selected="false" data-view="transcript">
+                Output</button
+              ><button role="tab" aria-selected="false" data-view="input">
+                Input</button
+              ><button role="tab" aria-selected="false" data-view="events">
+                Writes
+              </button>
+            </div>
+            <div id="inspector-context" class="inspector-context"></div>
+            <div id="inspector" class="data-scroll" role="tabpanel">
+              <p class="empty">Inspect a compiled session.</p>
+            </div>
+            <div
+              id="inspector-page"
+              class="pager"
+              aria-label="Inspector pagination"
+            ></div>
+            <div id="write-query" class="write-query" hidden></div>
+            <div id="watch-summary" class="watch-summary">No watches</div>
+          </section>
+          <section
+            class="panel transcript-panel"
+            aria-label="Input and output summary"
+          >
+            <div class="panel-heading">
+              <div>
+                <h2>Output &amp; result</h2>
+                <span class="muted">Reversible VM transcript</span>
+              </div>
+              <span id="input-position" class="small-chip">Input 0 / 0</span>
+            </div>
+            <div class="result-row">
+              <span>Return value</span><strong id="result-value">—</strong>
+            </div>
+            <div id="output-preview" class="output-preview">
+              <p class="empty">No values emitted yet.</p>
+            </div>
+            <p class="muted note">
+              VM output rewinds with state. Printed terminal history has its own
+              lifetime.
+            </p>
+          </section>
+        </div>
+        <section class="bottom-tools" aria-label="Local replay tools">
+          <div
+            id="drop-zone"
+            class="drop-zone"
+            tabindex="0"
+            role="button"
+            aria-label="Open local source or replay file"
+          >
+            <strong>Drop source or replay</strong
+            ><span>Local files only. Nothing leaves this browser.</span>
+          </div>
+          <div class="bottom-actions">
+            <button id="sample-recipe" class="quiet">Open example replay</button
+            ><button id="retry-import" class="quiet" hidden>
+              Verify with editor payload</button
+            ><button id="export" class="primary">Preview export</button
+            ><button id="recover" class="quiet" hidden>
+              Recover verified recipe
+            </button>
+          </div>
+        </section>
+      </section>
+      <section id="comparison-panel" hidden aria-label="Execution comparison">
+        <div class="workspace-head">
+          <div>
+            <h1>Identical output. Different memory.</h1>
+            <p>
+              Compare corresponding writes using function, store site, and
+              occurrence.
+            </p>
+          </div>
+          <button id="compare-demo" class="demo-button">
+            Run intervals demo <span aria-hidden="true">↗</span>
+          </button>
+        </div>
+        <div id="comparison-content">
+          <div class="panel empty compare-empty">
+            Run two variants to compare their observed heap writes.
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <span>Spoolstep · deterministic execution</span
+      ><span>F10 step · Shift+F10 back · F5 continue · Esc cancel</span>
+    </footer>
+    <dialog id="export-dialog" aria-labelledby="export-title">
+      <div class="dialog-head">
+        <div>
+          <h2 id="export-title">Local replay export</h2>
+          <p class="muted">Review included material before downloading.</p>
+        </div>
+        <button
+          id="close-export"
+          class="quiet"
+          aria-label="Close export preview"
+        >
+          Close
+        </button>
+      </div>
+      <label class="checkbox"
+        ><input id="redact" type="checkbox" /> Redact source and input
+        (view-only)</label
+      >
+      <div id="export-preview"></div>
+      <pre id="recipe-preview" aria-label="Recipe JSON"></pre>
+      <div class="dialog-actions">
+        <button id="download" class="primary" disabled>Download recipe</button>
+      </div>
+    </dialog>
+    <dialog id="offline-dialog" aria-labelledby="offline-title">
+      <div class="dialog-head">
+        <h2 id="offline-title">Offline use</h2>
+        <button id="close-offline" class="quiet">Close</button>
+      </div>
+      <p>
+        Cache the static application on this device. Programs and input are held
+        only in memory. You can also serve a copy of the built static directory
+        locally.
+      </p>
+      <button id="enable-offline" class="primary">Enable offline app</button>
+      <p id="offline-result" role="status"></p>
+    </dialog>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

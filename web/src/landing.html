@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#192925" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'"
+    />
+    <title>Spoolstep · Investigate deterministic rules</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#landing-main">Skip to content</a>
+    <header class="topbar">
+      <a class="brand" href="landing.html"
+        ><img src="icon.svg" alt="" width="32" height="32" /><span
+          >spoolstep<small>Reversible debugger</small></span
+        ></a
+      >
+      <nav class="top-nav" aria-label="Main navigation">
+        <a class="landing-link" href="index.html">Debugger</a
+        ><a class="landing-link" href="#quickstart">Quickstart</a>
+      </nav>
+      <div class="top-actions">
+        <button class="quiet" id="landing-theme">Light</button>
+      </div>
+    </header>
+    <main id="landing-main" class="landing-main">
+      <section class="landing-hero" aria-labelledby="hero-title">
+        <div>
+          <p class="eyebrow">Spoolstep 0.3.0</p>
+          <h1 id="hero-title">
+            Follow the failure, all the way to the instruction.
+          </h1>
+          <p class="landing-lede">
+            Run a deterministic rule in Rust. Record a failing decision in CI.
+            Reopen its exact state in your browser or editor.
+          </p>
+          <div class="landing-actions">
+            <a class="button primary" href="index.html#shipping-failure"
+              >Open shipping failure ↗</a
+            ><a class="button quiet" href="index.html">Open debugger</a>
+          </div>
+        </div>
+        <section class="panel landing-verify" aria-labelledby="verify-title">
+          <div class="panel-heading">
+            <div>
+              <h2 id="verify-title">Shipping threshold</h2>
+              <p class="muted">Synthetic CI failure recipe</p>
+            </div>
+            <span id="verify-state" class="small-chip" role="status"
+              >Ready</span
+            >
+          </div>
+          <div class="landing-verify-body">
+            <p>
+              A subtotal of 10,000 cents should qualify for the half-shipping
+              discount. The faulty rule uses a strict greater-than comparison.
+            </p>
+            <button id="verify-recipe" class="primary">
+              Verify in WebAssembly
+            </button>
+            <div
+              id="verified-observation"
+              class="landing-observation"
+              aria-live="polite"
+            ></div>
+            <a
+              class="landing-link"
+              href="fixtures/shipping-failure-v1.json"
+              download="shipping-failure-v1.json"
+              >Download synthetic recipe</a
+            >
+          </div>
+        </section>
+      </section>
+      <section
+        class="landing-quickstart"
+        id="quickstart"
+        aria-labelledby="quickstart-title"
+      >
+        <div class="landing-section-head">
+          <h2 id="quickstart-title">Choose your entry point</h2>
+          <p class="muted">
+            The same execution engine and versioned replay format across all
+            three.
+          </p>
+        </div>
+        <div class="panel landing-tabs">
+          <div
+            class="inspector-tabs"
+            role="tablist"
+            aria-label="Integration guide"
+          >
+            <button
+              role="tab"
+              id="tab-consumer"
+              aria-controls="audience-content"
+              aria-selected="true"
+              data-audience="consumer"
+            >
+              Rust consumer</button
+            ><button
+              role="tab"
+              id="tab-ci"
+              aria-controls="audience-content"
+              aria-selected="false"
+              data-audience="ci"
+            >
+              CI runner</button
+            ><button
+              role="tab"
+              id="tab-editor"
+              aria-controls="audience-content"
+              aria-selected="false"
+              data-audience="editor"
+            >
+              VS Code
+            </button>
+          </div>
+          <div
+            id="audience-content"
+            role="tabpanel"
+            aria-labelledby="tab-consumer"
+          ></div>
+        </div>
+      </section>
+      <section class="landing-bottom">
+        <h2>Explore the same output, different state</h2>
+        <p>
+          Run the original intervals example and its reversed-index variant,
+          then inspect the first differing heap write.
+        </p>
+        <a class="button quiet" href="index.html#compare-demo"
+          >Open intervals comparison ↗</a
+        >
+      </section>
+    </main>
+    <footer>
+      <span>Spoolstep · local deterministic execution</span
+      ><span
+        >Native, browser and editor qualification is recorded in the release
+        handoff.</span
+      >
+    </footer>
+    <script type="module" src="landing.js"></script>
+  </body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "Spoolstep",
+  "scopeName": "source.spoolstep",
+  "patterns": [
+    { "name": "comment.line.double-slash.spoolstep", "match": "//.*$" },
+    {
+      "name": "keyword.control.spoolstep",
+      "match": "\\b(fn|let|if|else|while|return)\\b"
+    },
+    {
+      "name": "support.function.spoolstep",
+      "match": "\\b(read|emit|alloc|load|store)\\b(?=\\s*\\()"
+    },
+    { "name": "constant.numeric.spoolstep", "match": "\\b[0-9]+\\b" },
+    {
+      "name": "keyword.operator.spoolstep",
+      "match": "==|!=|>=|<=|[+*/%<>!\\-=]"
+    }
+  ]
+}

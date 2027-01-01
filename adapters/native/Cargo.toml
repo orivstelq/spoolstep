@@ -1,0 +1,21 @@
+[package]
+name = "spoolstep-native-adapters"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "spoolstep-dap"
+path = "src/bin/dap.rs"
+
+[[bin]]
+name = "spoolstep-suite"
+path = "src/bin/suite.rs"
+
+[dependencies]
+spoolstep = { path = "../..", version = "=0.3.0", default-features = false, features = ["portable-replay"] }
+self_cell = "=1.2.2"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"

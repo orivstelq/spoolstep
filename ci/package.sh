@@ -17,7 +17,13 @@ work=$(mktemp -d "${RUNNER_TEMP:-target}/spoolstep.XXXXXXXX")
 mkdir "$out" "$work/$name" "$work/check"
 cp "$binary" "$work/$name/spoolstep"
 cp -R LICENSE README.md CHANGELOG.md examples docs benchmarks "$work/$name/"
+mkdir -p "$work/$name/tests/fixtures"
+cp -R tests/fixtures/recipes "$work/$name/tests/fixtures/"
 printf '%s\n' "$commit" > "$work/$name/COMMIT"
+# COMMIT identifies the Git base. A local dirty candidate also needs its source identity.
+if test -z "$(git status --porcelain=v1 --untracked-files=all)"; then source_status=clean; else source_status=dirty; fi
+source_hash=$(git ls-files --cached --others --exclude-standard -z | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')
+printf 'base_commit=%s\nworktree=%s\nmanifest_sha256=%s\n' "$commit" "$source_status" "$source_hash" > "$work/$name/SOURCE"
 rustc -Vv > "$work/$name/TOOLCHAIN"
 (
   cd "$work/$name"
@@ -36,6 +42,7 @@ cmp "$binary" "$work/check/$name/spoolstep"
 cd "$work/check/$name"
 shasum -a 256 -c SHA256SUMS
 test "$(cat COMMIT)" = "$commit"
+grep -Fxq "manifest_sha256=$source_hash" SOURCE
 file spoolstep | grep -E "$architecture"
 test "$(./spoolstep --version)" = "spoolstep $version"
 ./spoolstep run examples/intervals.spool --input 3,0,5,1,7,0,4 | diff -u <(printf '5\n7\n9\nResult 9\n') -
@@ -86,3 +93,13 @@ echo "$retry"
 grep -Fq 'Seek failed: step 12 beyond newest accessible step 11' <<<"$retry"
 grep -Fq 'Trap at line 12: recorded input exhausted' <<<"$retry"
 diff -u <(sed -n '2,5p' <<<"$retry") <(sed -n '7,10p' <<<"$retry")
+
+# Verify the portable recipe adapter as shipped.
+./spoolstep validate tests/fixtures/recipes/replay-v1.json | grep -Fq '"status":"verified_match"'
+./spoolstep validate tests/fixtures/recipes/trap-v1.json | grep -Fq '"kind":"trap"'
+
+./spoolstep validate tests/fixtures/recipes/shipping-failure-v1.json | grep -Fq '"status":"verified_match"'
+if ./spoolstep validate tests/fixtures/recipes/shipping-view-v1.json > "$work/view-only.json" 2>/dev/null; then
+  echo "View-only recipe should not verify" >&2; exit 1
+fi
+grep -Fq '"status":"view_only"' "$work/view-only.json"

@@ -1,0 +1,35 @@
+{
+  "schema": "spoolstep-recipe-1",
+  "semantics": "spoolstep-vm-1",
+  "compiler": "spoolstep-compiler-1",
+  "view_only": false,
+  "source": "// synthetic shipping discount; all amounts are integer cents\nfn main() {\n  let subtotal_cents = read();\n  let shipping_cents = read();\n  let member_flag = read();\n  let qualifies = subtotal_cents > 10000;\n  let discount_cents = 0;\n  if qualifies {\n    discount_cents = shipping_cents / 2;\n  } else {\n    if member_flag {\n      if subtotal_cents >= 5000 {\n        discount_cents = shipping_cents / 4;\n      }\n    }\n  }\n  emit(discount_cents);\n  return subtotal_cents + (shipping_cents - discount_cents);\n}\n",
+  "source_sha256": "40ba12f3dd54f098d072b833d62a7e2d02b557d22fcc485c493e46dad2147fce",
+  "input": [
+    "10000",
+    "901",
+    "0"
+  ],
+  "input_sha256": "b0a4b2fcdb5d39ad968cb9a57de4558c676a4ce80bbd5a5a77b657c53b5fc7dd",
+  "settings": {
+    "steps": "10",
+    "history": "4096",
+    "checkpoints": true,
+    "replay": "32768"
+  },
+  "breakpoints": [],
+  "stop_step": "10",
+  "terminal": {
+    "kind": "instruction_budget"
+  },
+  "samples": [
+    {
+      "step": "0",
+      "sha256": "f93508fabaad22fecb61e4afdd87f02c7d3d53a75a0334b5efed8949bf6f54cc"
+    },
+    {
+      "step": "10",
+      "sha256": "30e9205c2cb4ba15e66c2f2dd78234b2db560b3514c6f9291e1981f583a0c5a7"
+    }
+  ]
+}

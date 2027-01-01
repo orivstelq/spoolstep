@@ -1,0 +1,12 @@
+{
+  "name": "spoolstep-host-probe",
+  "displayName": "Spoolstep isolated host probe",
+  "publisher": "spoolstep-local",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./extension.cjs",
+  "activationEvents": [],
+  "private": true
+}

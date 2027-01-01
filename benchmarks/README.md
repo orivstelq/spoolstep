@@ -41,7 +41,7 @@ The [capture experiment](raw/capture.txt) separately times the instruction at ea
 
 ## Reproduction
 
-Run from the repository root on macOS. Use a fresh results directory outside the tracked raw files. The driver and scripts are standalone. To rebuild historical drivers, keep a copy of the benchmark scripts and driver available alongside the baseline source at the revisions above, with the same relative paths. Run the tag and base commands at their respective revisions, then the remaining commands at the candidate. The added capture function is compiled only with its explicit cfg.
+Run from the repository root on macOS. Use a fresh results directory outside the tracked raw files. The driver and scripts are standalone. The build script selects the dependency-free core with `--lib --no-default-features` when linking the benchmark driver. To rebuild historical drivers, keep a copy of the benchmark scripts and driver available alongside the baseline source at the revisions above, with the same relative paths. Run the tag and base commands at their respective revisions, then the remaining commands at the candidate. The added capture function is compiled only with its explicit cfg.
 
 ~~~sh
 sh benchmarks/run.sh tag

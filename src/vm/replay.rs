@@ -3,9 +3,12 @@ use super::*;
 use crate::compiler::MAX_LOCALS;
 use crate::syntax::MAX_ARGUMENTS;
 
-const INTERVAL: u64 = 1024;
-const COUNT: usize = 32;
-const BYTES: usize = 16 * 1024 * 1024;
+pub const CHECKPOINT_INTERVAL: u64 = 1024;
+const INTERVAL: u64 = CHECKPOINT_INTERVAL;
+pub const MAX_CHECKPOINTS: usize = 32;
+const COUNT: usize = MAX_CHECKPOINTS;
+pub const MAX_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
+const BYTES: usize = MAX_CHECKPOINT_BYTES;
 
 // These are compile-time checked products. The compiler emits balanced
 // expressions (one operand at Return) and at most 16 arguments per call.
@@ -51,6 +54,34 @@ pub struct HistoryInfo {
     pub checkpoint_bytes: usize,
     pub undo_bytes: usize,
 }
+
+/// Typed failure for history navigation. Existing Machine methods still return Error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReplayError {
+    Evicted(Error),
+    BeyondNewest(Error),
+    Budget(Error),
+    Failed(Error),
+}
+
+impl ReplayError {
+    fn into_error(self) -> Error {
+        match self {
+            Self::Evicted(e) | Self::BeyondNewest(e) | Self::Budget(e) | Self::Failed(e) => e,
+        }
+    }
+}
+
+impl std::fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Evicted(e) | Self::BeyondNewest(e) | Self::Budget(e) | Self::Failed(e) => {
+                e.fmt(f)
+            }
+        }
+    }
+}
+impl std::error::Error for ReplayError {}
 
 fn add_slice<T>(total: usize, slice: &[T]) -> usize {
     slice
@@ -170,18 +201,24 @@ impl Machine<'_> {
 
     /// Move to an observed position atomically. Returns instructions replayed.
     pub fn seek(&mut self, target: u64) -> Result<u64, Error> {
+        self.seek_with_allowance(target, INTERVAL)
+            .map_err(ReplayError::into_error)
+    }
+
+    /// Seek atomically with an explicit maximum number of replayed instructions.
+    pub fn seek_with_allowance(&mut self, target: u64, allowance: u64) -> Result<u64, ReplayError> {
         let (oldest, newest) = self.history_range();
         if target < oldest {
-            return Err(Error::new(
+            return Err(ReplayError::Evicted(Error::new(
                 0,
                 format!("step {target} evicted, oldest accessible step is {oldest}"),
-            ));
+            )));
         }
         if target > newest {
-            return Err(Error::new(
+            return Err(ReplayError::BeyondNewest(Error::new(
                 0,
                 format!("step {target} beyond newest accessible step {newest}"),
-            ));
+            )));
         }
         let now = self.state.steps;
         if target <= now && now - target <= self.history.len() as u64 {
@@ -191,12 +228,17 @@ impl Machine<'_> {
             }
             return Ok(0);
         }
-        self.restore(target, target, INTERVAL)
+        self.restore(target, target, allowance.min(INTERVAL))
     }
 
     /// Reconstruct missing immediate undo records without changing position.
     /// The caller supplies the remaining replay allowance for this command.
     pub fn refill_history(&mut self, allowance: u64) -> Result<u64, Error> {
+        self.refill_with_allowance(allowance)
+            .map_err(ReplayError::into_error)
+    }
+
+    pub(crate) fn refill_with_allowance(&mut self, allowance: u64) -> Result<u64, ReplayError> {
         let now = self.state.steps;
         if !self.history.is_empty() || self.history_limit == 0 || now == self.history_range().0 {
             return Ok(0);
@@ -204,7 +246,7 @@ impl Machine<'_> {
         self.restore(now, now - 1, allowance.min(INTERVAL))
     }
 
-    fn restore(&mut self, target: u64, anchor: u64, allowance: u64) -> Result<u64, Error> {
+    fn restore(&mut self, target: u64, anchor: u64, allowance: u64) -> Result<u64, ReplayError> {
         let cp = self
             .recording
             .as_ref()
@@ -214,11 +256,15 @@ impl Machine<'_> {
                     .rev()
                     .find(|cp| cp.state.steps <= anchor)
             })
-            .ok_or_else(|| Error::new(0, "no retained checkpoint for target"))?;
+            .ok_or_else(|| {
+                ReplayError::Failed(Error::new(0, "no retained checkpoint for target"))
+            })?;
         let distance = target
             .checked_sub(cp.state.steps)
             .filter(|&n| n <= allowance)
-            .ok_or_else(|| Error::new(0, "replay instruction limit reached"))?;
+            .ok_or_else(|| {
+                ReplayError::Budget(Error::new(0, "replay instruction limit reached"))
+            })?;
         let mut scratch = Machine {
             program: self.program,
             input: self.input.clone(),
@@ -230,12 +276,15 @@ impl Machine<'_> {
         };
         for _ in 0..distance {
             if scratch.state.result.is_some() {
-                return Err(Error::new(0, "replay halted before target"));
+                return Err(ReplayError::Failed(Error::new(
+                    0,
+                    "replay halted before target",
+                )));
             }
-            scratch.step()?;
+            scratch.step().map_err(ReplayError::Failed)?;
         }
         if scratch.state.steps != target {
-            return Err(Error::new(0, "replay missed target"));
+            return Err(ReplayError::Failed(Error::new(0, "replay missed target")));
         }
         self.state = scratch.state;
         self.history = scratch.history;

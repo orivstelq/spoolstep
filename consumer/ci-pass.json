@@ -1,0 +1,8 @@
+{
+  "schema": "spoolstep-suite-1",
+  "cases": [
+    {"kind":"program","name":"zero","source":"rules/shipping.spool","input":["0","0","0"],"budget":"1000","expected":{"result":"0","transcript":["0"]}},
+    {"kind":"program","name":"member threshold","source":"rules/shipping.spool","input":["5000","901","1"],"budget":"1000","expected":{"result":"5676","transcript":["225"]}},
+    {"kind":"program","name":"full threshold","source":"rules/shipping.spool","input":["10000","901","0"],"budget":"1000","expected":{"result":"10451","transcript":["450"]},"decision":{"function":"main","local":"qualifies","occurrence":1,"value":"1"}}
+  ]
+}

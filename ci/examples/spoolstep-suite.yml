@@ -1,0 +1,51 @@
+# Example only. Copy into .github/workflows after explicit approval.
+name: Spoolstep synthetic suite
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Synthetic corrected or deliberately faulty rule
+        type: choice
+        options: [ci-pass, ci-fail]
+        default: ci-pass
+      export_policy:
+        description: Redacted by default. Full export includes synthetic source and tape.
+        type: choice
+        options: [none, redacted, full]
+        default: redacted
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Build locked local runner
+        run: cargo build --manifest-path adapters/native/Cargo.toml --release --locked
+      - name: Execute synthetic suite
+        shell: bash
+        env:
+          SUITE: ${{ inputs.suite }}
+          EXPORT_POLICY: ${{ inputs.export_policy }}
+        run: |
+          case "$SUITE" in ci-pass|ci-fail) ;; *) exit 2;; esac
+          export SPOOLSTEP_SUITE="$GITHUB_WORKSPACE/adapters/native/target/release/spoolstep-suite"
+          set +e
+          bash ci/run-suite.sh "consumer/$SUITE.json" "$RUNNER_TEMP/spoolstep-results" "$EXPORT_POLICY"
+          result=$?
+          set -e
+          printf '%s\n' "$result" > "$RUNNER_TEMP/spoolstep-suite-status"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # pinned to existing verification workflow
+        if: always()
+        with:
+          name: spoolstep-synthetic-results
+          path: ${{ runner.temp }}/spoolstep-results/
+          retention-days: 3
+          if-no-files-found: warn
+      - name: Preserve suite failure status
+        if: always()
+        shell: bash
+        run: |
+          test -f "$RUNNER_TEMP/spoolstep-suite-status" || exit 2
+          exit "$(cat "$RUNNER_TEMP/spoolstep-suite-status")"

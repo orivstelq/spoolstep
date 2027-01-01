@@ -1,7 +1,13 @@
+#[cfg(feature = "portable-replay")]
+mod replay_cli;
+
+use spoolstep::session::{
+    Action, DEFAULT_HISTORY, DEFAULT_REPLAY_BUDGET, Limits, MAX_WATCHES, Session, StopKind,
+    WatchError,
+};
 use spoolstep::{
     Change, Location, MAX_ARRAY, MAX_OBJECTS, MAX_SOURCE, Machine, Program, Step, Value, compile,
 };
-use std::collections::BTreeSet;
 use std::env;
 use std::fs::File;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
@@ -9,9 +15,6 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const DEFAULT_STEPS: usize = 100_000;
-const DEFAULT_HISTORY: usize = 4096;
-const MAX_REPLAY: u64 = 32_768;
-const MAX_WATCHES: usize = 32;
 const MAX_COMMAND: usize = 1024;
 
 const USAGE: &str = "spoolstep <run|debug|compile> SOURCE [--input N,N,...] [--steps N] [--checkpoints]\n\
@@ -57,11 +60,17 @@ fn entry() -> Result<(), Box<dyn std::error::Error>> {
     };
     if command == "--help" {
         println!("{USAGE}\n\n{HELP}");
+        #[cfg(feature = "portable-replay")]
+        println!("{}", replay_cli::HELP);
         return Ok(());
     }
     if command == "--version" {
         println!("spoolstep {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
+    }
+    #[cfg(feature = "portable-replay")]
+    if matches!(command, "record" | "validate" | "reopen") {
+        return replay_cli::entry(command, &args[1..]);
     }
     if !matches!(command, "run" | "debug" | "compile") || args.len() < 2 {
         return Err(USAGE.into());
@@ -107,17 +116,10 @@ fn entry() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let mut vm = Machine::new(
-        &program,
-        input.unwrap_or_default(),
-        if command == "debug" {
-            DEFAULT_HISTORY
-        } else {
-            0
-        },
-    )?;
+    let input = input.unwrap_or_default();
     let budget = steps.unwrap_or(DEFAULT_STEPS);
     if command == "run" {
+        let mut vm = Machine::new(&program, input, 0)?;
         for _ in 0..budget {
             if let Step::Finished(value) = vm.step()? {
                 for value in &vm.state().transcript {
@@ -130,17 +132,11 @@ fn entry() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("program still running after {budget} instructions").into());
     }
 
-    if checkpoints {
-        vm.enable_checkpoints()?;
-    }
     let stdin = io::stdin();
     Debugger {
-        machine: vm,
+        machine: Session::new(&program, input, DEFAULT_HISTORY, checkpoints)?,
         program: &program,
         source: &source,
-        breakpoints: BTreeSet::new(),
-        watches: BTreeSet::new(),
-        resume_visit: false,
         budget,
     }
     .session(stdin.lock(), &mut out, stdin.is_terminal())?;
@@ -192,12 +188,9 @@ fn disassemble(program: &Program, out: &mut impl Write) -> io::Result<()> {
 }
 
 struct Debugger<'a> {
-    machine: Machine<'a>,
+    machine: Session<'a>,
     program: &'a Program,
     source: &'a str,
-    breakpoints: BTreeSet<usize>,
-    watches: BTreeSet<Location>,
-    resume_visit: bool,
     budget: usize,
 }
 
@@ -284,16 +277,24 @@ impl Debugger<'_> {
                     writeln!(out, "Expected a nonnegative absolute step.")?;
                     return Ok(true);
                 };
-                let before = self.machine.state().steps;
-                match self.machine.seek(target) {
-                    Ok(replayed) => {
-                        if target != before {
-                            self.resume_visit = false;
-                        }
-                        writeln!(out, "Seek {target} | replayed {replayed}")?;
+                let stop = self.machine.execute(
+                    Action::Seek(target),
+                    Limits {
+                        instructions: 0,
+                        replay: DEFAULT_REPLAY_BUDGET,
+                    },
+                    || false,
+                );
+                match stop.kind {
+                    StopKind::Completed => {
+                        writeln!(out, "Seek {target} | replayed {}", stop.replayed)?;
                         self.location(out)?;
                     }
-                    Err(error) => writeln!(out, "Seek failed: {error}")?,
+                    StopKind::Evicted(error)
+                    | StopKind::Unsupported(error)
+                    | StopKind::ReplayBudget(error)
+                    | StopKind::ReplayFailed(error) => writeln!(out, "Seek failed: {error}")?,
+                    other => unreachable!("unexpected seek stop: {other:?}"),
                 }
             }
             "history" if argument.is_none() => {
@@ -320,13 +321,19 @@ impl Debugger<'_> {
             }
             "watch" | "unwatch" => self.set_watch(command, argument, out)?,
             "watches" if argument.is_none() => {
-                writeln!(out, "Watches {} of {MAX_WATCHES}", self.watches.len())?;
-                for &location in &self.watches {
+                writeln!(
+                    out,
+                    "Watches {} of {MAX_WATCHES}",
+                    self.machine.watches().len()
+                )?;
+                for &location in self.machine.watches() {
                     writeln!(out, "  {}", self.watch_name(location))?;
                 }
             }
             "break" | "delete" => self.set_breakpoint(command, argument, out)?,
-            "breaks" if argument.is_none() => writeln!(out, "Breakpoints {:?}", self.breakpoints)?,
+            "breaks" if argument.is_none() => {
+                writeln!(out, "Breakpoints {:?}", self.machine.breakpoints())?
+            }
             "state" if argument.is_none() => self.frames(out)?,
             "stack" if argument.is_none() => {
                 show_values("Operands", &self.machine.state().operands, out)?
@@ -347,82 +354,64 @@ impl Debugger<'_> {
         Ok(true)
     }
 
-    fn advance(
-        &mut self,
-        limit: usize,
-        check_breakpoints: bool,
-        out: &mut impl Write,
-    ) -> io::Result<()> {
-        let mut bypass = std::mem::take(&mut self.resume_visit) && check_breakpoints;
-        for _ in 0..limit {
-            if check_breakpoints && !bypass && self.stop_at_breakpoint(out)? {
-                return Ok(());
-            }
-            match self.machine.step() {
-                Ok(Step::Advanced) => {
-                    bypass = bypass && self.machine.continues_source_line();
-                    if check_breakpoints {
-                        if let Some(change) = self.watched_change() {
-                            self.resume_visit = bypass;
-                            return self.report_watch(change, false, out);
-                        }
-                    }
-                }
-                Ok(Step::Finished(_)) => return self.location(out),
-                Err(error) => {
-                    // A trap leaves us in the same visit, even on a retry.
-                    self.resume_visit = bypass;
-                    writeln!(out, "Trap at {error}")?;
-                    return self.location(out);
-                }
-            }
-        }
-        if check_breakpoints {
-            self.resume_visit = bypass;
-            writeln!(out, "Instruction limit reached.")?;
-        }
-        self.location(out)
+    fn advance(&mut self, limit: usize, search: bool, out: &mut impl Write) -> io::Result<()> {
+        self.execute(
+            if search {
+                Action::Continue
+            } else {
+                Action::Step
+            },
+            limit,
+            out,
+        )
     }
 
     fn rewind(&mut self, limit: usize, search: bool, out: &mut impl Write) -> io::Result<()> {
-        if search && self.breakpoints.is_empty() && self.watches.is_empty() {
-            return writeln!(out, "No active breakpoints. Use 'break LINE' to add one.");
+        self.execute(
+            if search {
+                Action::ReverseContinue
+            } else {
+                Action::Back
+            },
+            limit,
+            out,
+        )
+    }
+
+    fn execute(&mut self, action: Action, limit: usize, out: &mut impl Write) -> io::Result<()> {
+        let stop = self.machine.execute(
+            action,
+            Limits {
+                instructions: limit as u64,
+                replay: DEFAULT_REPLAY_BUDGET,
+            },
+            || false,
+        );
+        for n in stop.refills {
+            writeln!(out, "Replayed {n} instructions to refill undo.")?;
         }
-        let mut skip_current = self.machine.continues_source_line();
-        let mut actual = 0;
-        let mut allowance = MAX_REPLAY;
-        while actual < limit {
-            if self.machine.history_len() == 0 {
-                match self.machine.refill_history(allowance) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        allowance -= n;
-                        writeln!(out, "Replayed {n} instructions to refill undo.")?;
-                    }
-                    Err(error) => return writeln!(out, "Reverse stopped: {error}"),
-                }
+        match stop.kind {
+            StopKind::Breakpoint { line } => writeln!(out, "Breakpoint at line {line}.")?,
+            StopKind::Watch { change, reverse } => return self.report_watch(change, reverse, out),
+            StopKind::Trap(error) => writeln!(out, "Trap at {error}")?,
+            StopKind::InstructionBudget if action == Action::Continue => {
+                writeln!(out, "Instruction limit reached.")?
             }
-            let change = if search { self.watched_change() } else { None };
-            self.machine.reverse();
-            actual += 1;
-            self.resume_visit = false;
-            if let Some(change) = change {
-                return self.report_watch(change, true, out);
+            StopKind::InstructionBudget => writeln!(out, "Reverse search limit reached.")?,
+            StopKind::HistoryExhausted if action == Action::ReverseContinue => {
+                writeln!(out, "History exhausted.")?
             }
-            if !search || self.machine.continues_source_line() {
-                continue;
+            StopKind::Completed | StopKind::HistoryExhausted if action == Action::Back => {
+                writeln!(out, "Reversed {} of {limit} instructions.", stop.moved)?
             }
-            if !skip_current && self.stop_at_breakpoint(out)? {
-                return Ok(());
+            StopKind::NoStops => {
+                return writeln!(out, "No active breakpoints. Use 'break LINE' to add one.");
             }
-            skip_current = false;
-        }
-        if !search {
-            writeln!(out, "Reversed {actual} of {limit} instructions.")?;
-        } else if self.machine.state().steps == self.machine.history_range().0 {
-            writeln!(out, "History exhausted.")?;
-        } else {
-            writeln!(out, "Reverse search limit reached.")?;
+            StopKind::ReplayBudget(error) | StopKind::ReplayFailed(error) => {
+                return writeln!(out, "Reverse stopped: {error}");
+            }
+            StopKind::Completed | StopKind::Halt(_) => {}
+            other => unreachable!("unexpected execution stop: {other:?}"),
         }
         self.location(out)
     }
@@ -473,29 +462,21 @@ impl Debugger<'_> {
         };
         let name = self.watch_name(location);
         if command == "unwatch" {
-            return if self.watches.remove(&location) {
+            return if self.machine.remove_watch(location) {
                 writeln!(out, "Removed watch {name}.")
             } else {
                 writeln!(out, "No watch for {name}.")
             };
         }
-        if self.watches.contains(&location) {
-            return writeln!(out, "Already watching {name}.");
+        match self.machine.add_watch(location) {
+            Ok(true) => writeln!(out, "Watching {name}."),
+            Ok(false) => writeln!(out, "Already watching {name}."),
+            Err(WatchError::Limit) => writeln!(out, "Watch limit reached ({MAX_WATCHES})."),
+            Err(WatchError::InvalidTarget) => writeln!(
+                out,
+                "Expected FUNCTION:SLOT or @OBJECT:OFFSET within limits."
+            ),
         }
-        if self.watches.len() >= MAX_WATCHES {
-            return writeln!(out, "Watch limit reached ({MAX_WATCHES}).");
-        }
-        self.watches.insert(location);
-        writeln!(out, "Watching {name}.")
-    }
-
-    fn watched_change(&self) -> Option<Change> {
-        if self.watches.is_empty() {
-            return None;
-        }
-        self.machine
-            .last_change()
-            .filter(|change| self.watches.contains(&change.location))
     }
 
     fn report_watch(&self, change: Change, reverse: bool, out: &mut impl Write) -> io::Result<()> {
@@ -509,19 +490,6 @@ impl Debugger<'_> {
             writeln!(out, "Watch {name} | {before} -> {}", change.after)?;
         }
         self.location(out)
-    }
-
-    fn stop_at_breakpoint(&mut self, out: &mut impl Write) -> io::Result<bool> {
-        let Some(instruction) = self.machine.next_instruction() else {
-            return Ok(false);
-        };
-        if !self.breakpoints.contains(&instruction.line) {
-            return Ok(false);
-        }
-        self.resume_visit = true;
-        writeln!(out, "Breakpoint at line {}.", instruction.line)?;
-        self.location(out)?;
-        Ok(true)
     }
 
     fn location(&self, out: &mut impl Write) -> io::Result<()> {
@@ -601,18 +569,10 @@ impl Debugger<'_> {
     ) -> io::Result<()> {
         let line = argument.and_then(|value| value.parse::<usize>().ok());
         match line {
-            Some(line) if command == "delete" && self.breakpoints.remove(&line) => {
+            Some(line) if command == "delete" && self.machine.remove_breakpoint(line) => {
                 writeln!(out, "Removed breakpoint at line {line}.")
             }
-            Some(line)
-                if command == "break"
-                    && self
-                        .program
-                        .functions()
-                        .iter()
-                        .any(|f| f.code.iter().any(|instruction| instruction.line == line)) =>
-            {
-                self.breakpoints.insert(line);
+            Some(line) if command == "break" && self.machine.add_breakpoint(line) => {
                 writeln!(out, "Breakpoint set at line {line}.")
             }
             _ => writeln!(out, "No matching executable source line or breakpoint."),
@@ -663,13 +623,12 @@ mod tests {
     use super::*;
 
     fn debugger<'a>(program: &'a Program, source: &'a str, history: usize) -> Debugger<'a> {
+        let mut machine = Session::new(program, vec![], history, false).unwrap();
+        machine.add_breakpoint(1);
         Debugger {
-            machine: Machine::new(program, vec![], history).unwrap(),
+            machine,
             program,
             source,
-            breakpoints: BTreeSet::from([1]),
-            watches: BTreeSet::new(),
-            resume_visit: false,
             budget: DEFAULT_STEPS,
         }
     }

@@ -1,0 +1,12 @@
+[package]
+name = "shipping-rule-consumer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+license = "MIT"
+
+# The staging script extracts the locally packaged release candidate here.
+# Nothing in this manifest points into Spoolstep's source checkout.
+[dependencies]
+spoolstep = { path = "../candidate/spoolstep-0.3.0", version = "=0.3.0", default-features = false, features = ["portable-replay"] }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Added reusable typed debugger sessions, portable v1 recipes and cooperative instruction slices with retained store coordinates.
+- Added a static WebAssembly browser debugger and deterministic write comparison.
+- Added a separately packaged synthetic Rust consumer, bounded CI suite runner and native DAP adapter with a local VS Code extension.
+- Prepared local release qualification, reversible candidate patches and deployment-ready static assets.
+
 ## 0.2.0
 
 - Added optional in-memory checkpoints, bounded replay and atomic absolute seeking. The debugger reports the retained range and logical history storage.

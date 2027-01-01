@@ -1,0 +1,76 @@
+{
+  "schema": "spoolstep-suite-1",
+  "cases": [
+    {
+      "kind": "program",
+      "name": "heap alias and cycle",
+      "source": "phase3/alias.spool",
+      "input": [],
+      "budget": "1000",
+      "expected": {
+        "result": "@0",
+        "transcript": [
+          "7"
+        ]
+      }
+    },
+    {
+      "kind": "program",
+      "name": "exact signed boundaries",
+      "source": "phase3/signed.spool",
+      "input": [
+        "-9223372036854775808",
+        "9223372036854775807",
+        "9007199254740992",
+        "9007199254740993"
+      ],
+      "budget": "1000",
+      "expected": {
+        "result": "9007199254740993",
+        "transcript": [
+          "-9223372036854775808",
+          "9223372036854775807",
+          "9007199254740992",
+          "9007199254740993"
+        ]
+      }
+    },
+    {
+      "kind": "program",
+      "name": "recursive frames",
+      "source": "phase3/recursive.spool",
+      "input": [],
+      "budget": "1000",
+      "expected": {
+        "result": "3",
+        "transcript": []
+      }
+    },
+    {
+      "kind": "program",
+      "name": "paged cyclic heap",
+      "source": "phase3/paged.spool",
+      "input": [],
+      "budget": "1000",
+      "expected": {
+        "result": "@0",
+        "transcript": []
+      }
+    },
+    {
+      "kind": "replay",
+      "name": "historical checkpoint replay",
+      "recipe": "recipes/replay-v1.json"
+    },
+    {
+      "kind": "replay",
+      "name": "verified overflow trap",
+      "recipe": "recipes/trap-v1.json"
+    },
+    {
+      "kind": "replay",
+      "name": "verified shipping decision",
+      "recipe": "recipes/shipping-failure-v1.json"
+    }
+  ]
+}

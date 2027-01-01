@@ -1,0 +1,6 @@
+{
+  "schema": "spoolstep-suite-1",
+  "cases": [
+    {"kind":"program","name":"faulty equality at 10000 cents","source":"rules/shipping-faulty.spool","input":["10000","901","0"],"budget":"1000","expected":{"result":"10451","transcript":["450"]},"decision":{"function":"main","local":"qualifies","occurrence":1,"value":"1"}}
+  ]
+}

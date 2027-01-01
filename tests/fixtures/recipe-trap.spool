@@ -1,0 +1,1 @@
+fn main(){emit(read());emit(read());return -9223372036854775808/-1;}
