@@ -16,6 +16,14 @@ if [[ "$platform" = darwin-arm64 ]]; then
   executable="$destination/Visual Studio Code.app/Contents/Resources/app/bin/code"
 else
   tar -xzf "$destination/archive" -C "$destination"
+  if [[ "${GITHUB_ACTIONS:-}" = true ]]; then
+    # The verified vendor tarball's sandbox helper needs its prescribed ownership
+    # and mode on the isolated hosted Linux runner. Keep sandboxing enabled.
+    sandbox="$destination/VSCode-linux-x64/chrome-sandbox"
+    test -f "$sandbox" && test ! -L "$sandbox"
+    sudo chown root:root "$sandbox"
+    sudo chmod 4755 "$sandbox"
+  fi
   executable="$destination/VSCode-linux-x64/bin/code"
 fi
 test -x "$executable"

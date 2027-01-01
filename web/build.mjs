@@ -30,6 +30,7 @@ mkdirSync(dist, { recursive: true });
 for (const name of [
   "index.html",
   "landing.html",
+  "documentation.html",
   "landing.js",
   "styles.css",
   "app.js",
@@ -84,6 +85,16 @@ for (const filename of readdirSync(join(repo, "tests/fixtures/recipes")))
     join(repo, "tests/fixtures/recipes", filename),
     join(dist, "fixtures", filename),
   );
+mkdirSync(join(dist, "docs"), { recursive: true });
+for (const name of [
+  "editor.md",
+  "replay-recipe.md",
+  "design.md",
+  "benchmark-method.md",
+  "release-0.3.0.md",
+]) copyFileSync(join(repo, "docs", name), join(dist, "docs", name));
+copyFileSync(join(repo, "README.md"), join(dist, "docs", "README.md"));
+copyFileSync(join(repo, "consumer/README.md"), join(dist, "docs", "consumer.md"));
 copyFileSync(join(repo, "LICENSE"), join(dist, "LICENSE.txt"));
 copyFileSync(
   join(repo, "docs/third-party-licenses.txt"),
@@ -94,6 +105,7 @@ const hash = createHash("sha256");
 for (const filename of [
   "index.html",
   "landing.html",
+  "documentation.html",
   "landing.js",
   "styles.css",
   "app.js",

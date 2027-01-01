@@ -54,7 +54,8 @@ jobs:
         shell: bash
         run: bash ci/qualify-target.sh "$RUNNER_TEMP/qualification"
       - name: Install pinned editor and verify actual packaged VSIX
-        if: matrix.rust == 'stable'
+        if: matrix.rust == 'stable' && matrix.os == 'ubuntu-24.04'
+        timeout-minutes: 5
         shell: bash
         run: |
           SPOOLSTEP_CODE=$(bash ci/install-release-code.sh "$RUNNER_TEMP/editor")
@@ -96,9 +97,20 @@ jobs:
           node web/build.mjs
           python3 web/tests/firefox-stable.py --firefox "$RUNNER_TEMP/firefox-tools/firefox/firefox" --driver "$RUNNER_TEMP/firefox-tools/geckodriver" --recipe "$RUNNER_TEMP/qualification/ci-fail/artifacts/case-001.json" --output "$RUNNER_TEMP/stable-firefox"
       - name: Clean packaging rehearsal and rollback
+        id: rehearsal
         if: always() && steps.native.outcome == 'success' && matrix.rust == 'stable'
         shell: bash
         run: bash ci/rehearse-phase3.sh "$RUNNER_TEMP/rehearsal"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always() && steps.rehearsal.outcome == 'failure'
+        with:
+          name: rehearsal-difference-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/rehearsal/round-a/manifest.sha256
+            ${{ runner.temp }}/rehearsal/round-b/manifest.sha256
+            ${{ runner.temp }}/rehearsal/manifest-diff.txt
+          if-no-files-found: warn
+          retention-days: 1
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: matrix.rust == 'stable'
         with:

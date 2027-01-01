@@ -144,8 +144,15 @@ with (output / "driver.log").open("w") as driver_log, (output / "server.log").op
         wait(lambda: js("return document.querySelector('#download')?.disabled === false"), "download enabled")
         click("#download")
         artifact = downloads / "spoolstep-replay.json"
-        wait(artifact.is_file, "downloaded recipe")
-        assert json.loads(artifact.read_text())["stop_step"] == "13"
+        def completed_download():
+            if list(downloads.glob("*.part")):
+                return None
+            try:
+                return json.loads(artifact.read_text())
+            except (FileNotFoundError, json.JSONDecodeError):
+                return None
+        downloaded = wait(completed_download, "completed JSON recipe download")
+        assert downloaded["stop_step"] == "13"
         click("#close-export")
         command("POST", f"/element/{element('#local-file')}/value", {"text": str(artifact)})
         step(13)

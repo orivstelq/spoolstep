@@ -32,7 +32,8 @@ for label in (("round a",) if args.single else ("round a", "round b")):
         + '\n[workspace]\nmembers = ["adapters/native"]\nresolver = "3"\n'
     )
     env = os.environ.copy()
-    cargo_home = Path(env.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
+    cargo_home = work / "cargo-home"
+    env["CARGO_HOME"] = str(cargo_home)
     env.pop("RUSTFLAGS", None)
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
         [f"--remap-path-prefix={work}=/spoolstep-build",

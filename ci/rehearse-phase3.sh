@@ -66,4 +66,4 @@ JS
   ) > "$logs/build.log" 2>&1
   echo "PASS round $round"
 done
-if diff -u "$evidence/round-a/manifest.sha256" "$evidence/round-b/manifest.sha256" > "$evidence/manifest-diff.txt"; then echo 'PASS all artifact content checksums match' | tee "$evidence/comparison.txt"; else echo 'FAIL artifacts differ, see manifest-diff.txt' | tee "$evidence/comparison.txt"; exit 1; fi
+if diff -u -L round-a -L round-b "$evidence/round-a/manifest.sha256" "$evidence/round-b/manifest.sha256" > "$evidence/manifest-diff.txt"; then echo 'PASS all artifact content checksums match' | tee "$evidence/comparison.txt"; else echo 'FAIL artifacts differ, see manifest-diff.txt' | tee "$evidence/comparison.txt"; cat "$evidence/manifest-diff.txt"; exit 1; fi

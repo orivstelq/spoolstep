@@ -1,0 +1,62 @@
+name: Deploy qualified Pages
+on:
+  workflow_dispatch:
+    inputs:
+      verification_run:
+        description: Successful Verify run ID for the exact main commit
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pages: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+        id: pages
+      - name: Verify and stage the exact qualified static artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_RUN: ${{ inputs.verification_run }}
+          SITE_BASE: ${{ steps.pages.outputs.base_path }}
+        shell: bash
+        run: |
+          test "$SITE_BASE" = /spoolstep
+          [[ "$VERIFY_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" > "$RUNNER_TEMP/verify.json"
+          python3 - "$RUNNER_TEMP/verify.json" <<'PY'
+          import json, os, sys
+          run = json.load(open(sys.argv[1]))
+          assert run["name"] == "Verify"
+          assert run["head_sha"] == os.environ["GITHUB_SHA"]
+          assert run["head_branch"] == "main"
+          assert run["event"] in ("push", "workflow_dispatch")
+          assert run["conclusion"] == "success"
+          PY
+          gh run download "$VERIFY_RUN" --repo "$GITHUB_REPOSITORY" --name spoolstep-ubuntu-24.04 --dir "$RUNNER_TEMP/verified"
+          python3 ci/stage-pages.py "$RUNNER_TEMP/verified" "$RUNNER_TEMP/site"
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: ${{ runner.temp }}/site
+  deploy:
+    needs: stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        id: deployment
