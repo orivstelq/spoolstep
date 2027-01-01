@@ -34,7 +34,7 @@ Local recipe source uses a DAP source reference when the exact source is embedde
 | Platform | Native executable and VSIX |
 | --- | --- |
 | macOS Apple silicon | Native package and local VS Code extension host qualified |
-| Linux x86-64 | Native build path prepared; runtime qualification requires a compatible host |
+| Linux x86-64 | Native x86-64 Ubuntu 24.04 and real VS Code host qualified on the release candidate |
 | Windows and Intel macOS | Outside this candidate's qualified platforms |
 
 The protocol test client is `editor/tests/protocol.test.mjs` and the real isolated extension-host probe is `editor/tests/host/run.cjs`. The host probe launches the actual installed VSIX and verifies the CI recipe, source frame, read-only decision and reversible motion. See the phase handoff for the measured editor version and results.

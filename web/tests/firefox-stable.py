@@ -12,6 +12,7 @@ import urllib.request
 parser = argparse.ArgumentParser(description=__doc__)
 for name in ("firefox", "driver", "recipe", "output"):
     parser.add_argument("--" + name, required=True, type=Path)
+parser.add_argument("--site", help="qualified live Pages base URL")
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[2]
 output = args.output.resolve()
@@ -90,13 +91,15 @@ def check_network(site):
     return state
 
 with (output / "driver.log").open("w") as driver_log, (output / "server.log").open("w") as server_log:
-    server = subprocess.Popen(
-        ["node", str(root / "web/serve.mjs")], stdout=subprocess.PIPE,
-        stderr=server_log, text=True, env={**os.environ, "BASE_PATH": "/spoolstep/", "PORT": "0"}
-    )
+    server = None
+    if not args.site:
+        server = subprocess.Popen(
+            ["node", str(root / "web/serve.mjs")], stdout=subprocess.PIPE,
+            stderr=server_log, text=True, env={**os.environ, "BASE_PATH": "/spoolstep/", "PORT": "0"}
+        )
     driver = subprocess.Popen([str(args.driver.resolve()), "--port", str(port)], stdout=driver_log, stderr=driver_log)
     try:
-        site = server.stdout.readline().split("Spoolstep: ", 1)[1].strip()
+        site = args.site or server.stdout.readline().split("Spoolstep: ", 1)[1].strip()
         def driver_ready():
             try:
                 return http("GET", "/status")["ready"]
@@ -194,6 +197,7 @@ with (output / "driver.log").open("w") as driver_log, (output / "server.log").op
         if session:
             command("DELETE", "")
         driver.terminate()
-        server.terminate()
         driver.wait(timeout=10)
-        server.wait(timeout=10)
+        if server:
+            server.terminate()
+            server.wait(timeout=10)

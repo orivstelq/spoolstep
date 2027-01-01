@@ -50,6 +50,8 @@ import {readFileSync} from 'node:fs'; import {join} from 'node:path'; import {pa
 const dist=process.argv[2];const {EngineBridge}=await import(pathToFileURL(join(dist,'bridge.js')));const {instance}=await WebAssembly.instantiate(readFileSync(join(dist,'engine.wasm')),{});const e=new EngineBridge(instance);let r=e.call({op:'open_recipe',recipe:readFileSync(join(dist,'fixtures/shipping-failure-v1.json'),'utf8')});while(r.status==='running')r=e.call({op:'poll'});assert.equal(r.status,'verified_match');assert.equal(r.snapshot.step,'10');assert.equal(r.snapshot.last_store.line,6);console.log('clean static recipe verified');
 JS
     cp "$archive" "$work/artifacts/"; cp "$cli" "$suite" "$dap" "$work/artifacts/"; cp "$work/vsix/"*.vsix "$work/artifacts/"; cp -R web/dist "$work/artifacts/web"
+    (cd "$root"; RUNNER_TEMP="$work" bash ci/package.sh "$cli" "$work/native-archive")
+    cp "$work/native-archive/"*.tar.gz "$work/native-archive/"*.sha256 "$work/artifacts/"
     cp -R "$work/artifacts/." "$logs/"
     (cd "$logs"; find . -type f ! -name 'work-directory.txt' ! -name 'build.log' ! -name 'manifest.sha256' -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) > "$logs/manifest.sha256"
     if [[ "$round" = a ]]; then
@@ -66,4 +68,4 @@ JS
   ) > "$logs/build.log" 2>&1
   echo "PASS round $round"
 done
-if diff -u -L round-a -L round-b "$evidence/round-a/manifest.sha256" "$evidence/round-b/manifest.sha256" > "$evidence/manifest-diff.txt"; then echo 'PASS all artifact content checksums match' | tee "$evidence/comparison.txt"; else echo 'FAIL artifacts differ, see manifest-diff.txt' | tee "$evidence/comparison.txt"; cat "$evidence/manifest-diff.txt"; exit 1; fi
+if diff -u -L round-a -L round-b "$evidence/round-a/manifest.sha256" "$evidence/round-b/manifest.sha256" > "$evidence/manifest-diff.txt"; then echo 'PASS all artifact content checksums match' | tee "$evidence/comparison.txt"; else echo 'FAIL artifacts differ, see manifest-diff.txt' | tee "$evidence/comparison.txt"; cat "$evidence/manifest-diff.txt"; python3 ci/wasm-sections.py "$evidence/round-a/web/engine.wasm" "$evidence/round-b/web/engine.wasm"; exit 1; fi

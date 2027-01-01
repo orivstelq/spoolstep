@@ -31,7 +31,30 @@ rustc -Vv > "$work/$name/TOOLCHAIN"
     shasum -a 256 "$path"
   done > SHA256SUMS
 )
-COPYFILE_DISABLE=1 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
+# Fix archive metadata at creation time. Preserve each binary's exact bytes and
+# executable mode. This makes independently built package archives comparable.
+python3 - "$work/$name" "$out/$name.tar.gz" <<'PYARCHIVE'
+import gzip
+from pathlib import Path
+import sys
+import tarfile
+source, destination = map(Path, sys.argv[1:])
+with destination.open("wb") as raw:
+    with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.PAX_FORMAT) as tar:
+            for path in (source, *sorted(source.rglob("*"))):
+                name = str(Path(source.name) / path.relative_to(source))
+                info = tar.gettarinfo(path, name)
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                info.mtime = 1700000000
+                info.mode = 0o755 if path.is_dir() or info.mode & 0o111 else 0o644
+                if path.is_file():
+                    with path.open("rb") as data:
+                        tar.addfile(info, data)
+                else:
+                    tar.addfile(info)
+PYARCHIVE
 (
   cd "$out"
   shasum -a 256 "$name.tar.gz" | tee "$name.tar.gz.sha256"

@@ -37,6 +37,10 @@ else
 fi
 if [[ -f "$rehearsal/round-a/work-directory.txt" ]]; then
   independent=$(cat "$rehearsal/round-a/work-directory.txt")/consumer-stage/consumer
+  if [[ -x "$rehearsal/round-a/spoolstep-dap" && -x "$rehearsal/round-a/spoolstep-suite" ]]; then
+    dap="$rehearsal/round-a/spoolstep-dap"
+    suite="$rehearsal/round-a/spoolstep-suite"
+  fi
   run ci-pass bash -c 'cd "$1" && SPOOLSTEP_SUITE="$2" bash "$3" ci-pass.json "$4" none' _ "$independent" "$suite" "$root/ci/run-suite.sh" "$evidence/ci-pass"
   run ci-fail bash -c 'cd "$1"; SPOOLSTEP_SUITE="$2" bash "$3" ci-fail.json "$4" full; result=$?; test "$result" = 1' _ "$independent" "$suite" "$root/ci/run-suite.sh" "$evidence/ci-fail"
   run ci-redacted bash -c 'cd "$1"; SPOOLSTEP_SUITE="$2" bash "$3" ci-fail.json "$4" redacted; result=$?; test "$result" = 1' _ "$independent" "$suite" "$root/ci/run-suite.sh" "$evidence/ci-redacted"
@@ -47,7 +51,11 @@ if [[ -f "$rehearsal/round-a/work-directory.txt" ]]; then
   run protocol env SPOOLSTEP_DAP="$dap" SPOOLSTEP_FAILURE_RECIPE="$recipe" PHASE3_EVIDENCE_DIR="$evidence/editor" node --test --test-concurrency=1 editor/tests/protocol.test.mjs
   run browser-handoff env SPOOLSTEP_NATIVE="$native" SPOOLSTEP_SUITE="$suite" SPOOLSTEP_FAILURE_RECIPE="$recipe" PHASE3_EVIDENCE_DIR="$evidence/browser-handoff" node --test web/tests/phase3-handoff.mjs
   run editor-package node editor/package.mjs "$evidence/editor-package" "$dap"
-  if command -v code >/dev/null 2>&1; then
+  if [[ -n "${SPOOLSTEP_CODE:-}" ]]; then
+    mkdir "$evidence/vsix"
+    cp "$evidence/editor-package/"*.vsix "$evidence/vsix/"
+    run editor-host bash ci/verify-editor-install.sh "$evidence"
+  elif command -v code >/dev/null 2>&1; then
     mkdir -p "$evidence/vscode/user/User" "$evidence/vscode/extensions" "$evidence/vscode/workspace"
     cat > "$evidence/vscode/user/User/settings.json" <<'SETTINGS'
 {"telemetry.telemetryLevel":"off","update.mode":"none","extensions.autoUpdate":false,"extensions.autoCheckUpdates":false,"workbench.enableExperiments":false,"window.restoreWindows":"none","workbench.startupEditor":"none","security.workspace.trust.enabled":false}

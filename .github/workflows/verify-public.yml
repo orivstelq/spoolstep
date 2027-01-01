@@ -1,0 +1,49 @@
+name: Verify public release downloads
+on:
+  workflow_dispatch:
+    inputs:
+      checksum_manifest_sha256:
+        description: Prepublication SHA-256 of SHA256SUMS
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  downloads:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm stable release and exact tagged source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          test "$(git rev-parse v0.3.0^{commit})" = "$(git rev-parse HEAD)"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/v0.3.0" --jq '[.tag_name,.draft,.prerelease]|@tsv' | grep -Fx "$(printf 'v0.3.0\tfalse\tfalse')"
+      - name: Install the pinned Linux editor
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          SPOOLSTEP_CODE=$(bash ci/install-release-code.sh "$RUNNER_TEMP/editor")
+          printf 'SPOOLSTEP_CODE=%s\n' "$SPOOLSTEP_CODE" >> "$GITHUB_ENV"
+      - name: Verify actual public assets from clean directories
+        env:
+          MANIFEST_HASH: ${{ inputs.checksum_manifest_sha256 }}
+          VERIFY_PUBLIC_EDITOR: ${{ matrix.os == 'ubuntu-24.04' && '1' || '0' }}
+          VERIFY_PUBLIC_PAGES: ${{ matrix.os == 'ubuntu-24.04' && '1' || '0' }}
+        shell: bash
+        run: bash ci/verify-public-release.sh "$RUNNER_TEMP/public-install" "$MANIFEST_HASH"
+      - name: Verify live Pages with unmodified stable Firefox
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          bash ci/install-stable-firefox.sh "$RUNNER_TEMP/firefox-tools"
+          python3 web/tests/firefox-stable.py --firefox "$RUNNER_TEMP/firefox-tools/firefox/firefox" --driver "$RUNNER_TEMP/firefox-tools/geckodriver" --recipe "$RUNNER_TEMP/public-install/shipping-failure.json" --site https://orivstelq.github.io/spoolstep/ --output "$RUNNER_TEMP/live-firefox"

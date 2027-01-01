@@ -83,17 +83,7 @@ jobs:
         if: always() && steps.browser_setup.outcome == 'success'
         shell: bash
         run: |
-          mkdir "$RUNNER_TEMP/firefox-tools"
-          cd "$RUNNER_TEMP/firefox-tools"
-          curl --fail --silent --show-error --location --retry 2 -o firefox.tar.xz https://download-installer.cdn.mozilla.net/pub/firefox/releases/162.0.2/linux-x86_64/en-US/firefox-162.0.2.tar.xz
-          curl --fail --silent --show-error --location --retry 2 -o geckodriver.tar.gz https://github.com/mozilla/geckodriver/releases/download/v0.36.0/geckodriver-v0.36.0-linux64.tar.gz
-          printf '%s  firefox.tar.xz\n' 838bb64bf6d99e525fcff914ee0cbfe3a27c2644299eb1af717a50a6653301abf3f92d65c7ec8ef74b9c54c32cb9d01bfdb7eac14c02bc56a6804c6ac79b39aa | shasum -a 512 -c
-          printf '%s  geckodriver.tar.gz\n' 0bde38707eb0a686a20c6bd50f4adcc7d60d4f73c60eb83ee9e0db8f65823e04 | shasum -a 256 -c
-          tar -xJf firefox.tar.xz
-          tar -xzf geckodriver.tar.gz
-          ./firefox/firefox --version
-          ./geckodriver --version
-          cd "$GITHUB_WORKSPACE"
+          bash ci/install-stable-firefox.sh "$RUNNER_TEMP/firefox-tools"
           node web/build.mjs
           python3 web/tests/firefox-stable.py --firefox "$RUNNER_TEMP/firefox-tools/firefox/firefox" --driver "$RUNNER_TEMP/firefox-tools/geckodriver" --recipe "$RUNNER_TEMP/qualification/ci-fail/artifacts/case-001.json" --output "$RUNNER_TEMP/stable-firefox"
       - name: Clean packaging rehearsal and rollback
@@ -101,6 +91,14 @@ jobs:
         if: always() && steps.native.outcome == 'success' && matrix.rust == 'stable'
         shell: bash
         run: bash ci/rehearse-phase3.sh "$RUNNER_TEMP/rehearsal"
+      - name: Existing cumulative verification entry point
+        if: steps.rehearsal.outcome == 'success' && matrix.os == 'ubuntu-24.04' && matrix.rust == 'stable'
+        shell: bash
+        env:
+          SPOOLSTEP_CODE: ${{ runner.temp }}/editor/VSCode-linux-x64/bin/code
+          PHASE3_EVIDENCE_DIR: ${{ runner.temp }}/cumulative
+          PHASE3_REHEARSAL_DIR: ${{ runner.temp }}/rehearsal
+        run: bash ci/verify-phase3.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always() && steps.rehearsal.outcome == 'failure'
         with:
@@ -116,14 +114,15 @@ jobs:
         with:
           name: spoolstep-${{ matrix.os }}
           path: |
-            ${{ runner.temp }}/qualification/native-archive/*.tar.gz
-            ${{ runner.temp }}/qualification/native-archive/*.sha256
+            ${{ runner.temp }}/rehearsal/round-a/*.tar.gz
+            ${{ runner.temp }}/rehearsal/round-a/*.tar.gz.sha256
             ${{ runner.temp }}/qualification/vsix/*.vsix
             ${{ runner.temp }}/qualification/repro/spoolstep-dap
             ${{ runner.temp }}/qualification/repro/spoolstep-suite
             ${{ runner.temp }}/qualification/repro/checksums.txt
             ${{ runner.temp }}/qualification/consumer.json
             ${{ runner.temp }}/qualification/editor-host.json
+            ${{ runner.temp }}/rehearsal/round-a/spoolstep-0.3.0.crate
             ${{ runner.temp }}/rehearsal/round-a/web/
             ${{ runner.temp }}/rehearsal/round-a/manifest.sha256
             ${{ runner.temp }}/rehearsal/round-b/manifest.sha256
